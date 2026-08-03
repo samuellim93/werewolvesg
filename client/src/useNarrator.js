@@ -34,7 +34,10 @@ const useNarrator = () => {
   }, []);
 
   const speak = useCallback((text, onEnded) => {
-    if (!window.speechSynthesis) return;
+    if (!window.speechSynthesis) {
+      if (onEnded) onEnded();
+      return;
+    }
 
     stopSpeech();
 
@@ -47,10 +50,24 @@ const useNarrator = () => {
     window._activeUtterances = window._activeUtterances || [];
     window._activeUtterances.push(utterance);
 
+    let hasEnded = false;
+    let fallbackTimer = null;
+
     const handleSpeechEnd = () => {
+      if (hasEnded) return;
+      hasEnded = true;
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      
+      // Clean up event listeners to prevent duplicate triggers
+      utterance.onend = null;
+      utterance.onerror = null;
+
       if (onEnded) onEnded();
       window._activeUtterances = (window._activeUtterances || []).filter(u => u !== utterance);
-      currentUtteranceRef.current = null;
+      
+      if (currentUtteranceRef.current === utterance) {
+        currentUtteranceRef.current = null;
+      }
     };
 
     utterance.onend = handleSpeechEnd;
@@ -58,6 +75,14 @@ const useNarrator = () => {
       console.error("SpeechSynthesis error:", e);
       handleSpeechEnd();
     };
+
+    // Calculate a safe fail-safe timeout to prevent the game from hanging 
+    // if Safari fails to fire onend (approx 400ms per character + 2000ms buffer)
+    const estimatedDuration = (text.length * 400) + 2000;
+    fallbackTimer = setTimeout(() => {
+      console.warn(`[Narrator] Speech timeout fallback triggered for: "${text}"`);
+      handleSpeechEnd();
+    }, estimatedDuration);
 
     currentUtteranceRef.current = utterance;
 
