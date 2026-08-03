@@ -1,11 +1,34 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 const useNarrator = () => {
   const currentUtteranceRef = useRef(null);
 
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      const unlock = () => {
+        try {
+          const u = new SpeechSynthesisUtterance('');
+          window.speechSynthesis.speak(u);
+        } catch (e) {
+          console.error("SpeechSynthesis unlock error:", e);
+        }
+        document.removeEventListener('click', unlock);
+        document.removeEventListener('touchstart', unlock);
+      };
+      document.addEventListener('click', unlock);
+      document.addEventListener('touchstart', unlock);
+      return () => {
+        document.removeEventListener('click', unlock);
+        document.removeEventListener('touchstart', unlock);
+      };
+    }
+  }, []);
+
   const stopSpeech = useCallback(() => {
     if (window.speechSynthesis) {
-      window.speechSynthesis.cancel();
+      if (window.speechSynthesis.speaking) {
+        window.speechSynthesis.cancel();
+      }
       currentUtteranceRef.current = null;
     }
   }, []);
@@ -20,19 +43,40 @@ const useNarrator = () => {
     utterance.rate = 0.8;
     utterance.pitch = 0.75;
 
-    const voices = window.speechSynthesis.getVoices();
-    const chineseVoice = voices.find(v => v.lang.includes('zh'));
-    if (chineseVoice) utterance.voice = chineseVoice;
+    // Prevent iOS garbage collection of utterance objects
+    window._activeUtterances = window._activeUtterances || [];
+    window._activeUtterances.push(utterance);
 
-    if (onEnded) {
-      utterance.onend = () => {
-        onEnded();
-        currentUtteranceRef.current = null;
-      };
-    }
+    const handleSpeechEnd = () => {
+      if (onEnded) onEnded();
+      window._activeUtterances = (window._activeUtterances || []).filter(u => u !== utterance);
+      currentUtteranceRef.current = null;
+    };
+
+    utterance.onend = handleSpeechEnd;
+    utterance.onerror = (e) => {
+      console.error("SpeechSynthesis error:", e);
+      handleSpeechEnd();
+    };
 
     currentUtteranceRef.current = utterance;
-    window.speechSynthesis.speak(utterance);
+
+    const speakWithVoiceSelection = () => {
+      const voices = window.speechSynthesis.getVoices();
+      const chineseVoice = voices.find(v => v.lang.includes('zh'));
+      if (chineseVoice) utterance.voice = chineseVoice;
+      window.speechSynthesis.speak(utterance);
+    };
+
+    const initialVoices = window.speechSynthesis.getVoices();
+    if (initialVoices.length === 0) {
+      window.speechSynthesis.onvoiceschanged = () => {
+        speakWithVoiceSelection();
+        window.speechSynthesis.onvoiceschanged = null;
+      };
+    } else {
+      speakWithVoiceSelection();
+    }
   }, [stopSpeech]);
 
   const NARRATION_SEQUENCE = {
