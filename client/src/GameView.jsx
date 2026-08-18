@@ -938,7 +938,7 @@ function GameView({ room, socket, role, onLeave, onOpenVotes }) {
       <div className="player-grid">
         {room.slots.map((p, index) => {
           const isVictim = room.nightActions?.killed === p?.id && room.phase === 'NIGHT_WITCH' && (role?.name === '女巫' || hasGodMode);
-          const isWolf = WOLF_GROUP_ROLES.includes(role?.name) && WOLF_GROUP_ROLES.includes(p?.gameRole?.name);
+          const isWolf = false;
           return (
             <PlayerSlot 
               key={index}
