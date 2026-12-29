@@ -1,11 +1,28 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import CustomModeModal from './CustomModeModal';
 
 function Lobby({ user, onLogout, onCreateRoom, onJoinRoom, onOpenVotes }) {
   const [searchId, setSearchId] = useState('');
   const [showCustomModal, setShowCustomModal] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') setDrawerOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [drawerOpen]);
 
   const GAME_MODES = [
+    {
+      id: 'chaos-demon-judge',
+      name: '混沌之魔 vs 审判官 · 12 人場',
+      description: '配置：混沌之魔、3 狼人、預言家、灵鹿、审判官、獵人、4 平民。全新陣營博弈：死亡信息置換、平安夜守護與審判對決。',
+      serverMode: '混沌审判'
+    },
     {
       id: 'scent-phantom-awakened-seer',
       name: '尋香識命 · 12 人場',
@@ -40,39 +57,107 @@ function Lobby({ user, onLogout, onCreateRoom, onJoinRoom, onOpenVotes }) {
 
   return (
     <div className="card card-wide dashboard">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '30px' }} className="dashboard-header">
-        <div style={{ textAlign: 'left' }}>
-          <h1>古堡大厅</h1>
-          <p style={{ color: 'var(--text-dim)' }}>欢迎回来, {user.name}</p>
-        </div>
-        <div style={{ display: 'flex', gap: '10px' }}>
-          <button className="btn btn-secondary" style={{ width: 'auto', padding: '10px 20px' }} onClick={onOpenVotes}>Vote</button>
-          <button className="btn btn-secondary" style={{ width: 'auto', padding: '10px 20px' }} onClick={onLogout}>退出登录</button>
-        </div>
+      <div className="lobby-header">
+        <img
+          src="/logo.png"
+          alt="Wolf Logo"
+          className="lobby-logo"
+        />
+        <button
+          type="button"
+          className="hamburger-btn"
+          aria-label="打开菜单"
+          onClick={() => setDrawerOpen(true)}
+        >
+          <span />
+          <span />
+          <span />
+        </button>
       </div>
+
+      {drawerOpen && createPortal(
+        <div className="drawer-overlay" onClick={() => setDrawerOpen(false)}>
+          <aside className="drawer-panel" onClick={(e) => e.stopPropagation()}>
+            <div className="drawer-top">
+              <div className="drawer-top-bar">
+                <img src="/logo.png" alt="Wolf Logo" className="drawer-logo" />
+                <button
+                  type="button"
+                  className="drawer-close-btn"
+                  aria-label="关闭菜单"
+                  onClick={() => setDrawerOpen(false)}
+                >
+                  &times;
+                </button>
+              </div>
+              <div className="drawer-profile">
+                <p className="drawer-welcome">欢迎回来, <strong>{user.name}</strong></p>
+                <span className="drawer-badge">
+                  {user.role_type === 'guest' ? '访客 Guest' : '成员 Member'}
+                </span>
+              </div>
+            </div>
+
+            <nav className="drawer-nav">
+              <button
+                type="button"
+                className="drawer-item"
+                onClick={() => {
+                  setDrawerOpen(false);
+                  onOpenVotes();
+                }}
+              >
+                <span>Vote 投票笔记</span>
+              </button>
+            </nav>
+
+            <div className="drawer-footer">
+              <button
+                type="button"
+                className="btn btn-secondary drawer-logout-btn"
+                onClick={() => {
+                  setDrawerOpen(false);
+                  onLogout();
+                }}
+              >
+                退出登录
+              </button>
+            </div>
+          </aside>
+        </div>,
+        document.body
+      )}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', marginBottom: '40px' }}>
         
         {/* 🚪 Join Room Section (Now on Top) */}
         <div className="card" style={{ background: 'rgba(255, 255, 255, 0.02)', padding: '25px', width: '100%', maxWidth: 'none', display: 'flex', flexDirection: 'column', textAlign: 'center' }}>
-          <h3 style={{ marginBottom: '10px' }}>加入现有房间</h3>
-          <p style={{ fontSize: '0.9rem', color: 'var(--text-dim)', marginBottom: '15px' }}>输入 4 位房号与好友并肩作战</p>
+          <h3 style={{ marginBottom: '15px' }}>加入现有房间 (E.g. 9999)</h3>
           <div style={{ display: 'flex', gap: '10px', maxWidth: '400px', margin: '0 auto', width: '100%', flexWrap: 'wrap' }}>
             <input 
               type="text" 
+              inputMode="numeric"
+              pattern="[0-9]*"
+              maxLength={4}
               placeholder="0000" 
               value={searchId}
-              onChange={(e) => setSearchId(e.target.value)}
+              onChange={(e) => setSearchId(e.target.value.replace(/\D/g, '').slice(0, 4))}
               style={{ textAlign: 'center', fontSize: '1.2rem', letterSpacing: '2px', flex: 1, minWidth: '150px' }}
             />
-            <button className="btn btn-secondary btn-fit" style={{ margin: 0 }} onClick={() => onJoinRoom(searchId)}>立即加入</button>
+            <button 
+              className="btn btn-secondary btn-fit" 
+              style={{ margin: 0, opacity: searchId.length === 4 ? 1 : 0.5 }} 
+              disabled={searchId.length !== 4}
+              onClick={() => { if (searchId.length === 4) onJoinRoom(searchId); }}
+            >
+              立即加入
+            </button>
           </div>
         </div>
 
         {/* 🛠️ Custom Mode Section */}
         <div className="card" style={{ background: 'rgba(255, 191, 0, 0.05)', borderColor: 'rgba(255, 191, 0, 0.3)', padding: '25px', width: '100%', maxWidth: 'none', display: 'flex', flexDirection: 'column', textAlign: 'center' }}>
-          <h3 style={{ color: 'var(--amber-glow)', marginBottom: '10px' }}>自定義模式</h3>
-          <p style={{ fontSize: '0.9rem', color: 'var(--text-dim)', marginBottom: '15px' }}>自由配置人數、角色與發言順序，打造專屬戰場</p>
+          <h3 style={{ color: 'var(--amber-glow)', marginBottom: '15px' }}>自定義模式</h3>
           <button className="btn btn-primary btn-fit" style={{ margin: '0 auto' }} onClick={() => setShowCustomModal(true)}>開啟自定義配置</button>
         </div>
 

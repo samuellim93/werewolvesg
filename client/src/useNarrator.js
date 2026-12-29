@@ -214,6 +214,24 @@ const useNarrator = () => {
         opening: '覺醒預言家請睜眼。請選擇你今晚要查驗的兩名玩家。',
         closing: '覺醒預言家請閉眼。'
     },
+    'NIGHT_CHAOS_DEMON': {
+        type: 'ACTION',
+        role: '混沌之魔',
+        opening: '混沌之魔請睜眼。請問你今晚是否要發動死亡信息置換技能？',
+        closing: '混沌之魔請閉眼。'
+    },
+    'NIGHT_SPIRIT_DEER': {
+        type: 'ACTION',
+        role: '灵鹿',
+        opening: '灵鹿請睜眼。請確認你的技能狀態，決定是否發動平安夜主動技能。',
+        closing: '灵鹿請閉眼。'
+    },
+    'NIGHT_JUDGE': {
+        type: 'ACTION',
+        role: '审判官',
+        opening: '审判官請睜眼。請決定是否召開審判會議，選擇今晚的審判目標。',
+        closing: '审判官請閉眼。'
+    },
     'RESULTS': { 
       type: 'AUTO', 
       text: '天亮了，所有人请睁眼。' 

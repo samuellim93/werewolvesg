@@ -26,7 +26,10 @@ const ROLE_DESCRIPTIONS = {
   '覺醒預言家': '每晚查驗兩名玩家，均為好人時系統顯示為好人，否則顯示為壞人。',
   '覺醒狼王': '擁有兩次狼王爪，出局開槍。夜間可傳授狼王爪給狼隊友，並可以選擇自刀出局。',
   '覺醒隱狼': '其餘狼人出局後覺醒，可在夜間選擇一名玩家模仿，獲得其身份及技能。',
-  '尋香魅影': '首夜獲知一名狼人位置。其餘狼人出局後方可刀人。每晚可綁定兩人，一人死則另一人隨之死亡（限一次，若因此出局則無法開槍）。'
+  '尋香魅影': '首夜獲知一名狼人位置。其餘狼人出局後方可刀人。每晚可綁定兩人，一人死則另一人隨之死亡（限一次，若因此出局則無法開槍）。',
+  '混沌之魔': '參與狼人夜間擊殺，狼人行動後可單獨選擇兩名存活玩家置換其死亡信息（整局限成功使用一次）。不可自刀，不可白天自爆。',
+  '灵鹿': '主動技能（平安夜）：限一次，僅在被動尚存時可用，令當晚狼人擊殺及審判官審判失效；被動技能：自動抵禦一次狼人、審判官或獵人夜間致死攻擊，觸發後主動技能同時永久失效。',
+  '审判官': '第二夜起可發動一次審判會議，召集兩名存活玩家討論並一致處決一名目標（無論是否一致皆消耗技能）。被審判官處決的獵人不能開槍。'
 };
 
 const LobbyPlayerSlot = React.memo(({ index, player, socketId, creatorId, onClick }) => {
@@ -122,6 +125,18 @@ function Room({ room, socket, onLeave, onToggleReady, onStart, onOpenVotes }) {
         { name: '女巫', count: 1 },
         { name: '獵人', count: 1 },
         { name: '守衛', count: 1 },
+        { name: '平民', count: 4 }
+      ];
+    } else if (room.mode === '混沌审判') {
+      modeTitle = '混沌之魔 vs 审判官 · 12 人場';
+      introText = `狼人殺 (混沌之魔 vs 审判官) 是標準的 12 人板子：`;
+      rolesList = [
+        { name: '狼人', count: 3 },
+        { name: '混沌之魔', count: 1 },
+        { name: '預言家', count: 1 },
+        { name: '灵鹿', count: 1 },
+        { name: '审判官', count: 1 },
+        { name: '獵人', count: 1 },
         { name: '平民', count: 4 }
       ];
     } else if (room.mode === 'CUSTOM') {
@@ -244,6 +259,7 @@ function Room({ room, socket, onLeave, onToggleReady, onStart, onOpenVotes }) {
               room.mode === '狼王攝夢人' ? '狼王 & 攝夢人 · 12 人場' : 
               room.mode === '機械狼通女獵守' ? '機械狼 vs 通女獵守 · 12 人場' : 
               room.mode === '尋香識命' ? '尋香識命 · 12 人場' : 
+              room.mode === '混沌审判' ? '混沌之魔 vs 审判官 · 12 人場' : 
               room.mode === 'CUSTOM' ? '自定義配置模式' : 
               '預女獵白 · 標準 12 人場'
             }

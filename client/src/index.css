@@ -262,6 +262,202 @@ input:focus {
   margin-top: 5px;
 }
 
+/* 🏰 Lobby Top Header & Slide-out Drawer */
+.lobby-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+.hamburger-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 191, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+  transition: all 0.2s ease;
+}
+
+.hamburger-btn span {
+  display: block;
+  width: 20px;
+  height: 2px;
+  background: var(--amber-glow);
+  border-radius: 2px;
+}
+
+.hamburger-btn:hover {
+  background: rgba(255, 191, 0, 0.12);
+  border-color: var(--amber-glow);
+}
+
+.lobby-logo {
+  width: 160px;
+  height: auto;
+  max-width: 65%;
+  object-fit: contain;
+  display: block;
+  filter: drop-shadow(0 0 10px rgba(255, 68, 68, 0.3));
+}
+
+.drawer-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  z-index: 2500;
+  display: flex;
+  justify-content: flex-start;
+  animation: drawerFadeIn 0.2s ease-out;
+}
+
+.drawer-panel {
+  width: 300px;
+  max-width: 85vw;
+  height: 100%;
+  background: #14171f;
+  border-right: 1px solid rgba(255, 191, 0, 0.25);
+  box-shadow: 12px 0 40px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  padding: 22px 18px;
+  animation: drawerSlideIn 0.22s ease-out;
+}
+
+.drawer-top {
+  padding-bottom: 18px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.drawer-top-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.drawer-logo {
+  width: 160px;
+  height: auto;
+  max-width: 75%;
+  object-fit: contain;
+  display: block;
+  filter: drop-shadow(0 0 8px rgba(255, 68, 68, 0.3));
+}
+
+.drawer-close-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--text-dim);
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s ease;
+}
+
+.drawer-close-btn:hover {
+  color: #fff;
+  border-color: var(--amber-glow);
+}
+
+.drawer-profile {
+  background: rgba(255, 191, 0, 0.06);
+  border: 1px solid rgba(255, 191, 0, 0.18);
+  border-radius: 12px;
+  padding: 12px 14px;
+  text-align: left;
+}
+
+.drawer-welcome {
+  font-size: 0.95rem;
+  color: var(--text-light);
+  margin-bottom: 6px;
+  word-break: break-word;
+}
+
+.drawer-welcome strong {
+  color: var(--amber-glow);
+}
+
+.drawer-badge {
+  display: inline-block;
+  font-size: 0.72rem;
+  color: var(--text-dim);
+  background: rgba(255, 255, 255, 0.06);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.drawer-nav {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px 0;
+  overflow-y: auto;
+}
+
+.drawer-item {
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--text-light);
+  font-size: 0.95rem;
+  font-weight: 500;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  transition: all 0.2s ease;
+}
+
+.drawer-item:hover {
+  background: rgba(255, 191, 0, 0.1);
+  border-color: rgba(255, 191, 0, 0.45);
+  color: var(--amber-glow);
+}
+
+.drawer-footer {
+  padding-top: 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.drawer-logout-btn {
+  margin-top: 0 !important;
+  padding: 11px 16px !important;
+}
+
+@keyframes drawerFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes drawerSlideIn {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
+}
+
 /* 📱 Responsive Adjustments */
 @media (max-width: 950px) {
   .card-wide {
@@ -307,6 +503,11 @@ input:focus {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .lobby-logo {
+    width: 148px;
+    height: auto;
   }
 }
 

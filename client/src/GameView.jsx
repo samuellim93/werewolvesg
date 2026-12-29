@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import useNarrator from './useNarrator';
 
-const WOLF_GROUP_ROLES = ['狼人', '狼王', '狼美人', '白狼王', '惡靈騎士', '夢魘', '血月使徒', '覺醒狼王', '覺醒隱狼', '尋香魅影'];
+const WOLF_GROUP_ROLES = ['狼人', '狼王', '狼美人', '白狼王', '惡靈騎士', '夢魘', '血月使徒', '覺醒狼王', '覺醒隱狼', '尋香魅影', '混沌之魔'];
 
 const PlayerSlot = React.memo(({ index, player, socketId, hasGodMode, isVictim, isWolf, onClick }) => {
   return (
@@ -36,10 +36,39 @@ const PlayerSlot = React.memo(({ index, player, socketId, hasGodMode, isVictim, 
 
 const TimerDisplay = React.memo(({ socket, initialCount = 30 }) => {
   const [count, setCount] = useState(initialCount);
+  const endsAtRef = useRef(Date.now() + initialCount * 1000);
 
   useEffect(() => {
-    socket.on('game_countdown', (c) => setCount(c));
-    return () => socket.off('game_countdown');
+    endsAtRef.current = Date.now() + initialCount * 1000;
+    setCount(initialCount);
+  }, [initialCount]);
+
+  useEffect(() => {
+    const syncFromLocalClock = () => {
+      const remaining = Math.max(0, Math.ceil((endsAtRef.current - Date.now()) / 1000));
+      setCount(remaining);
+    };
+
+    const handleCountdown = (c) => {
+      const safeCount = Math.max(0, c);
+      endsAtRef.current = Date.now() + safeCount * 1000;
+      setCount(safeCount);
+    };
+
+    socket.on('game_countdown', handleCountdown);
+
+    // Local 1s fallback + visibilitychange sync (immune to iOS/Android clock skew & background throttling)
+    const localTimer = setInterval(syncFromLocalClock, 1000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') syncFromLocalClock();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      socket.off('game_countdown', handleCountdown);
+      clearInterval(localTimer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, [socket]);
 
   return (
@@ -58,13 +87,18 @@ function GameView({ room, socket, role, onLeave, onOpenVotes }) {
   const [selectedMagicianTargets, setSelectedMagicianTargets] = useState([]);
   const [selectedSeerTargets, setSelectedSeerTargets] = useState([]);
   const [selectedPhantomTargets, setSelectedPhantomTargets] = useState([]);
+  const [selectedChaosDemonTargets, setSelectedChaosDemonTargets] = useState([]);
+  const [selectedJudgeTarget, setSelectedJudgeTarget] = useState(null);
   const [nightHistory, setNightHistory] = useState([]);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [showAuditLog, setShowAuditLog] = useState(false);
 
   useEffect(() => {
     setSelectedMagicianTargets([]);
     setSelectedSeerTargets([]);
     setSelectedPhantomTargets([]);
+    setSelectedChaosDemonTargets([]);
+    setSelectedJudgeTarget(null);
   }, [room.phase]);
 
   const { speak, stopSpeech, NARRATION_SEQUENCE } = useNarrator();
@@ -268,6 +302,61 @@ function GameView({ room, socket, role, onLeave, onOpenVotes }) {
     }
   }, [selectedPhantomTargets, NARRATION_SEQUENCE, room.phase, room.id, room.currentSequenceId, socket, speak]);
 
+  const handleChaosDemonToggle = useCallback((id) => {
+    setSelectedChaosDemonTargets(prev => {
+      if (prev.includes(id)) return prev.filter(x => x !== id);
+      if (prev.length >= 2) return [prev[1], id];
+      return [...prev, id];
+    });
+  }, []);
+
+  const confirmChaosDemonSwap = useCallback(() => {
+    if (selectedChaosDemonTargets.length !== 2) return;
+    const seq = NARRATION_SEQUENCE[room.phase];
+    socket.emit('chaos_demon_swap', { roomId: room.id, targets: selectedChaosDemonTargets });
+    if (seq && seq.closing) {
+      setCanAct(false);
+      speak(seq.closing, () => socket.emit('advance_sequence', { roomId: room.id, currentId: room.currentSequenceId }));
+    } else {
+      socket.emit('advance_sequence', { roomId: room.id, currentId: room.currentSequenceId });
+    }
+  }, [selectedChaosDemonTargets, NARRATION_SEQUENCE, room.phase, room.id, room.currentSequenceId, socket, speak]);
+
+  const handleChaosDemonSkip = useCallback(() => {
+    socket.emit('chaos_demon_skip', { roomId: room.id });
+    handleFinishTurn();
+  }, [socket, room.id, handleFinishTurn]);
+
+  const handleSpiritDeerActivate = useCallback(() => {
+    socket.emit('spirit_deer_action', { roomId: room.id, action: 'activate' });
+    handleFinishTurn();
+  }, [socket, room.id, handleFinishTurn]);
+
+  const handleSpiritDeerSkip = useCallback(() => {
+    socket.emit('spirit_deer_action', { roomId: room.id, action: 'skip' });
+    handleFinishTurn();
+  }, [socket, room.id, handleFinishTurn]);
+
+  const handleJudgeSubmit = useCallback((targetId) => {
+    socket.emit('judge_action', { roomId: room.id, targetId });
+    const seq = NARRATION_SEQUENCE[room.phase];
+    if (seq && seq.closing) {
+      setCanAct(false);
+      speak(seq.closing, () => socket.emit('advance_sequence', { roomId: room.id, currentId: room.currentSequenceId }));
+    } else {
+      socket.emit('advance_sequence', { roomId: room.id, currentId: room.currentSequenceId });
+    }
+  }, [NARRATION_SEQUENCE, room.phase, room.id, room.currentSequenceId, socket, speak]);
+
+  const handleJudgeSkip = useCallback(() => {
+    socket.emit('judge_skip', { roomId: room.id });
+    handleFinishTurn();
+  }, [socket, room.id, handleFinishTurn]);
+
+  const handleHunterShoot = useCallback((targetId, shooterId) => {
+    socket.emit('hunter_shoot', { roomId: room.id, targetId, shooterId });
+  }, [socket, room.id]);
+
   const handleEndGame = useCallback(() => {
     stopSpeech();
     socket.emit('end_game', room.id);
@@ -279,26 +368,49 @@ function GameView({ room, socket, role, onLeave, onOpenVotes }) {
 
   const getGunshotLockedOut = useCallback((targetPlayer) => {
     if (!targetPlayer) return false;
-    const isPoisoned = room.nightActions.poisoned === targetPlayer.id;
-    const bonds = room.nightActions.scentPhantomBonds;
+    const na = room.nightActions || {};
+
+    const applySwap = (id) => {
+      if (!id) return id;
+      let res = id;
+      if (na.magicianSwaps && na.magicianSwaps.length === 2) {
+        if (res === na.magicianSwaps[0]) res = na.magicianSwaps[1];
+        else if (res === na.magicianSwaps[1]) res = na.magicianSwaps[0];
+      }
+      if (na.chaosDemonSwap && na.chaosDemonSwap.length === 2 && !na.chaosDemonUsed) {
+        if (res === na.chaosDemonSwap[0]) res = na.chaosDemonSwap[1];
+        else if (res === na.chaosDemonSwap[1]) res = na.chaosDemonSwap[0];
+      }
+      return res;
+    };
+
+    const effectivePoisoned = applySwap(na.poisoned);
+    const isPoisoned = effectivePoisoned === targetPlayer.id;
+
+    // Hunter killed by Judge (directly or via Chaos Demon swap, unless Peace Night) cannot shoot
+    const effectiveJudgeTarget = na.spiritDeerActivatedThisNight ? null : applySwap(na.judgeTarget);
+    const isJudgeKilledHunter = targetPlayer.gameRole?.name === '獵人' && effectiveJudgeTarget === targetPlayer.id;
+
+    const bonds = na.scentPhantomBonds;
     const partnerId = bonds ? (bonds[0] === targetPlayer.id ? bonds[1] : (bonds[1] === targetPlayer.id ? bonds[0] : null)) : null;
-    if (!partnerId) return isPoisoned;
-    const partnerSaved = room.nightActions.saved && room.nightActions.killed === partnerId;
-    const partnerGuarded = room.nightActions.guarded === partnerId;
-    const partnerDiesOfKill = (room.nightActions.killed === partnerId) && (!partnerSaved || partnerGuarded);
-    const partnerDiesOfPoison = room.nightActions.poisoned === partnerId;
-    return isPoisoned || partnerDiesOfKill || partnerDiesOfPoison;
+    if (!partnerId) return isPoisoned || isJudgeKilledHunter;
+    const partnerSaved = na.saved && na.killed === partnerId;
+    const partnerGuarded = na.guarded === partnerId;
+    const partnerDiesOfKill = (na.killed === partnerId) && (!partnerSaved || partnerGuarded);
+    const partnerDiesOfPoison = effectivePoisoned === partnerId;
+    return isPoisoned || isJudgeKilledHunter || partnerDiesOfKill || partnerDiesOfPoison;
   }, [room.nightActions]);
 
   const renderActions = () => {
-    if (!isAlive && !myPlayer?.gameRole?.isIdiotRevealed && !hasGodMode && !isCreator) return <p style={{ color: '#ff4444' }}>你已被淘汰。</p>;
+    const canSelfShootNow = myPlayer && !myPlayer.gameRole?.isAlive && myPlayer.gameRole?.canShoot && !myPlayer.gameRole?.hasShot;
+    if (!isAlive && !myPlayer?.gameRole?.isIdiotRevealed && !canSelfShootNow && !hasGodMode && !isCreator) return <p style={{ color: '#ff4444' }}>你已被淘汰。</p>;
 
     if (room.phase === 'ROLE_REVEAL') {
       return (
         <div style={{ textAlign: 'center', padding: '10px' }}>
           <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', flexDirection: 'column', gap: '15px' }}>
              <h4 style={{ color: 'var(--amber-glow)', margin: 0 }}>身份确认阶段</h4>
-             <TimerDisplay socket={socket} initialCount={30} />
+             <TimerDisplay socket={socket} initialCount={room.revealRemaining ?? 30} />
              
              {isCreator ? (
                <div style={{ width: '100%' }}>
@@ -324,15 +436,16 @@ function GameView({ room, socket, role, onLeave, onOpenVotes }) {
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '10px' }}>
             {room.slots.filter(p => p && p.gameRole?.isAlive).map(p => {
               const isWolfKing = p.gameRole?.name === '狼王';
+              const isChaosDemon = p.gameRole?.name === '混沌之魔';
               return (
                 <button 
                   key={p.id} 
                   className="btn btn-secondary btn-action" 
                   style={{ width: 'auto', fontSize: '0.9rem', borderColor: p.gameRole?.name === '狼人' ? '#ff4444' : '' }} 
                   onClick={() => initiateAction('werewolf_kill', p)}
-                  disabled={isWolfKing}
+                  disabled={isWolfKing || isChaosDemon}
                 >
-                  擊殺 #{room.slots.indexOf(p) + 1} {isWolfKing && '(狼王不可自刀)'}
+                  擊殺 #{room.slots.indexOf(p) + 1} {isWolfKing && '(狼王不可自刀)'} {isChaosDemon && '(混沌之魔不可自刀)'}
                 </button>
               );
             })}
@@ -745,7 +858,198 @@ function GameView({ room, socket, role, onLeave, onOpenVotes }) {
       );
     }
 
+    if (room.phase === 'NIGHT_CHAOS_DEMON' && (role?.name === '混沌之魔' || hasGodMode)) {
+      const alreadyUsed = room.nightActions?.chaosDemonUsed;
+      
+      return (
+        <div>
+          <h4>混沌之魔行動：死亡信息置換</h4>
+          {alreadyUsed ? (
+            <p style={{ color: '#ff4444', fontSize: '0.9rem' }}>⚠️ 你的死亡信息置換技能已於本局中使用，永久消耗。</p>
+          ) : (
+            <div>
+              <p style={{ fontSize: '0.85rem', color: 'var(--text-dim)', marginBottom: '12px' }}>
+                選擇兩名存活玩家，置換其死亡信息（不改變身份與陣營）。置換生效後技能永久消耗。
+              </p>
+              <p style={{ color: 'var(--amber-glow)', fontSize: '0.9rem' }}>
+                已選中: {selectedChaosDemonTargets.map(id => {
+                  const p = room.players.find(x => x.id === id);
+                  const spot = room.slots.findIndex(s => s?.id === id) + 1;
+                  return p ? `#${spot} ${p.name}` : '';
+                }).filter(Boolean).join(' 和 ')}
+              </p>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '10px' }}>
+                {room.slots.map((p, i) => p && p.gameRole?.isAlive && (
+                  <button
+                    key={p.id}
+                    className={`btn btn-action ${selectedChaosDemonTargets.includes(p.id) ? 'btn-primary' : 'btn-secondary'}`}
+                    style={{ width: 'auto', fontSize: '0.9rem' }}
+                    onClick={() => handleChaosDemonToggle(p.id)}
+                  >
+                    #{i + 1}
+                  </button>
+                ))}
+              </div>
+              {selectedChaosDemonTargets.length === 2 && (
+                <button className="btn btn-primary btn-action" style={{ marginTop: '15px', width: 'auto', padding: '10px 40px' }} onClick={confirmChaosDemonSwap}>
+                  確認置換 (Swap)
+                </button>
+              )}
+            </div>
+          )}
+          <button className="btn btn-secondary" style={{ marginTop: '12px', width: 'auto', padding: '8px 20px', fontSize: '0.85rem', opacity: 0.7 }} onClick={handleChaosDemonSkip}>
+            不置換，閉眼
+          </button>
+        </div>
+      );
+    }
+
+    if (room.phase === 'NIGHT_SPIRIT_DEER' && (role?.name === '灵鹿' || hasGodMode)) {
+      const activeUsed = room.nightActions?.spiritDeerActiveUsed;
+      const passiveAlive = room.nightActions?.spiritDeerPassiveAlive !== false;
+      const canActivate = !activeUsed && passiveAlive;
+
+      return (
+        <div>
+          <h4>灵鹿行動：平安夜技能</h4>
+          <div style={{ background: 'rgba(255,255,255,0.05)', padding: '12px', borderRadius: '10px', marginBottom: '15px', fontSize: '0.85rem' }}>
+            <p>主動技能（平安夜）：<strong style={{ color: canActivate ? 'var(--amber-glow)' : '#ff4444' }}>{activeUsed ? (passiveAlive ? '已使用（永久消耗）' : '已失效（被動已消耗）') : (canActivate ? '可用' : '不可用（被動已消耗）')}</strong></p>
+            <p style={{ marginTop: '6px' }}>被動技能（抵禦致死攻擊）：<strong style={{ color: passiveAlive ? 'var(--amber-glow)' : '#ff4444' }}>{passiveAlive ? '完好，可觸發' : '已消耗'}</strong></p>
+          </div>
+          {canActivate ? (
+            <div>
+              <p style={{ fontSize: '0.85rem', color: 'var(--text-dim)', marginBottom: '12px' }}>
+                發動主動技能：當晚狼人擊殺及審判官致死技能均失效，判定為平安夜。主動技能消耗後，被動技能繼續保留。
+              </p>
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                <button className="btn btn-primary btn-action" style={{ width: 'auto', padding: '10px 30px' }} onClick={handleSpiritDeerActivate}>
+                  發動平安夜
+                </button>
+                <button className="btn btn-secondary btn-action" style={{ width: 'auto', padding: '10px 30px' }} onClick={handleSpiritDeerSkip}>
+                  不發動，閉眼
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div>
+              <p style={{ fontSize: '0.85rem', color: 'var(--text-dim)', marginBottom: '12px' }}>
+                {passiveAlive ? '主動技能已使用，本夜無法再發動。' : '被動技能已消耗，主動技能永久失效。'}
+              </p>
+              <button className="btn btn-primary btn-action" style={{ width: 'auto', padding: '10px 40px' }} onClick={handleSpiritDeerSkip}>
+                確認閉眼
+              </button>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (room.phase === 'NIGHT_JUDGE' && (role?.name === '审判官' || hasGodMode)) {
+      const judgeUsed = room.nightActions?.judgeUsed;
+      const isFirstNight = (room.round || 1) <= 1;
+
+      if (isFirstNight) {
+        return (
+          <div>
+            <h4>审判官行動</h4>
+            <p style={{ fontSize: '0.9rem', color: 'var(--text-dim)', marginBottom: '15px' }}>審判技能從第二夜開始可使用。今晚請確認並閉眼。</p>
+            <button className="btn btn-primary btn-action" style={{ width: 'auto', padding: '10px 40px' }} onClick={handleJudgeSkip}>
+              確認閉眼
+            </button>
+          </div>
+        );
+      }
+
+      if (judgeUsed) {
+        return (
+          <div>
+            <h4>审判官行動</h4>
+            <p style={{ color: '#ff4444', fontSize: '0.9rem' }}>⚠️ 審判技能已使用，永久消耗。</p>
+            <button className="btn btn-primary btn-action" style={{ marginTop: '10px', width: 'auto', padding: '10px 40px' }} onClick={handleJudgeSkip}>
+              確認閉眼
+            </button>
+          </div>
+        );
+      }
+
+      return (
+        <div>
+          <h4>审判官行動：召開審判會議</h4>
+          <p style={{ fontSize: '0.85rem', color: 'var(--text-dim)', marginBottom: '12px' }}>
+            召集兩名存活玩家討論並一致指定一名處決目標。若選擇跳過，技能本夜不消耗。
+          </p>
+          <p style={{ fontSize: '0.85rem', color: 'var(--amber-glow)', marginBottom: '10px' }}>
+            ⚠️ 發動審判後技能永久消耗（即使未達成一致）。
+          </p>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '10px' }}>
+            {room.slots.map((p, i) => p && p.gameRole?.isAlive && (
+              <button
+                key={p.id}
+                className={`btn btn-action ${selectedJudgeTarget === p.id ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ width: 'auto', fontSize: '0.9rem' }}
+                onClick={() => setSelectedJudgeTarget(prev => prev === p.id ? null : p.id)}
+              >
+                #{i + 1}
+              </button>
+            ))}
+          </div>
+          <div style={{ display: 'flex', gap: '10px', marginTop: '15px', flexWrap: 'wrap' }}>
+            <button
+              className="btn btn-primary btn-action"
+              style={{ width: 'auto', padding: '10px 25px' }}
+              onClick={() => handleJudgeSubmit(selectedJudgeTarget)}
+            >
+              {selectedJudgeTarget ? '確認審判（消耗技能）' : '三方無共識（消耗技能）'}
+            </button>
+            <button
+              className="btn btn-secondary btn-action"
+              style={{ width: 'auto', padding: '10px 20px', opacity: 0.7 }}
+              onClick={handleJudgeSkip}
+            >
+              本夜跳過（不消耗）
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     if (room.status === 'DAY') {
+      const activeShooter = canSelfShootNow
+        ? myPlayer
+        : (hasGodMode ? room.players.find(p => p.gameRole && !p.gameRole.isAlive && p.gameRole.canShoot && !p.gameRole.hasShot) : null);
+
+      const renderReactiveGunshot = () => {
+        if (!activeShooter) return null;
+        return (
+          <div style={{ marginTop: '15px', padding: '12px', background: 'rgba(255, 68, 68, 0.08)', border: '1px solid rgba(255, 68, 68, 0.4)', borderRadius: '10px' }}>
+            <h4 style={{ color: '#ff6666', marginBottom: '8px' }}>
+              {activeShooter.gameRole.name}死亡開槍（{activeShooter.name}）
+            </h4>
+            <p style={{ fontSize: '0.85rem', color: 'var(--text-dim)', marginBottom: '10px' }}>
+              你可以選擇一名存活玩家開槍帶走，或選擇不開槍：
+            </p>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
+              {room.slots.map((p, i) => p && p.gameRole?.isAlive && (
+                <button
+                  key={p.id}
+                  className="btn btn-secondary btn-action"
+                  style={{ width: 'auto', fontSize: '0.85rem', borderColor: '#ff6666' }}
+                  onClick={() => handleHunterShoot(p.id, activeShooter.id)}
+                >
+                  開槍 #{i + 1}
+                </button>
+              ))}
+              <button
+                className="btn btn-secondary btn-action"
+                style={{ width: 'auto', fontSize: '0.85rem', opacity: 0.7 }}
+                onClick={() => handleHunterShoot(null, activeShooter.id)}
+              >
+                放棄開槍
+              </button>
+            </div>
+          </div>
+        );
+      };
       if (room.phase === 'SHERIFF') {
         return (
           <div>
@@ -789,6 +1093,7 @@ function GameView({ room, socket, role, onLeave, onOpenVotes }) {
                 </div>
               )}
             </div>
+            {renderReactiveGunshot()}
             {isCreator && (
               <button 
                 className="btn btn-primary btn-action" 
@@ -820,6 +1125,7 @@ function GameView({ room, socket, role, onLeave, onOpenVotes }) {
         return (
           <div>
             <p style={{ color: 'var(--amber-glow)', margin: '15px 0' }}>💬 白天討論與投票中... 請點擊玩家頭像查看詳情或投票。</p>
+            {renderReactiveGunshot()}
             {isCreator && (
               <button 
                 className="btn btn-primary btn-action" 
@@ -908,6 +1214,9 @@ function GameView({ room, socket, role, onLeave, onOpenVotes }) {
              room.phase === 'ROLE_REVEAL' ? '身份确认' :
              room.phase === 'NIGHT_DUSK' ? '入夜' :
              room.phase === 'NIGHT_WEREWOLVES' ? '狼人行动' : 
+             room.phase === 'NIGHT_CHAOS_DEMON' ? '混沌之魔行动' :
+             room.phase === 'NIGHT_SPIRIT_DEER' ? '灵鹿行动' :
+             room.phase === 'NIGHT_JUDGE' ? '审判官行动' :
              room.phase === 'NIGHT_WITCH' ? '女巫行动' : 
              room.phase === 'NIGHT_SEER' ? '预言家行动' : 
              room.phase === 'NIGHT_HUNTER' ? '猎人行动' :
@@ -984,22 +1293,42 @@ function GameView({ room, socket, role, onLeave, onOpenVotes }) {
               </div>
             </div>
 
+            <div style={{ display: 'flex', justifyContent: 'center', gap: '8px', marginBottom: '12px' }}>
+              <button
+                className={`btn ${!showAuditLog ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ width: 'auto', padding: '5px 12px', fontSize: '0.78rem', margin: 0 }}
+                onClick={() => setShowAuditLog(false)}
+              >
+                最終夜間記錄
+              </button>
+              <button
+                className={`btn ${showAuditLog ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ width: 'auto', padding: '5px 12px', fontSize: '0.78rem', margin: 0 }}
+                onClick={() => setShowAuditLog(true)}
+              >
+                原始審計記錄
+              </button>
+            </div>
+
             <div style={{ flex: 1, overflowY: 'auto', paddingRight: '5px', textAlign: 'left', marginBottom: '20px' }}>
               {nightHistory.length === 0 ? (
                 <p style={{ color: 'var(--text-dim)', textAlign: 'center', margin: '20px 0' }}>暂无夜间行动记录。</p>
               ) : (
-                nightHistory.map((h, idx) => (
-                  <div key={idx} style={{ marginBottom: '15px', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '10px' }}>
-                    <h4 style={{ color: 'var(--amber-glow)', marginBottom: '8px' }}>第 {h.night} 天夜里</h4>
-                    <ul style={{ listStyleType: 'none', paddingLeft: '5px', margin: 0 }}>
-                      {h.actions.map((act, actIdx) => (
-                        <li key={actIdx} style={{ fontSize: '0.9rem', color: '#fff', marginBottom: '4px', lineHeight: '1.4' }}>
-                          • {act}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ))
+                nightHistory.map((h, idx) => {
+                  const entries = showAuditLog && Array.isArray(h.auditActions) ? h.auditActions : h.actions;
+                  return (
+                    <div key={idx} style={{ marginBottom: '15px', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '10px' }}>
+                      <h4 style={{ color: 'var(--amber-glow)', marginBottom: '8px' }}>第 {h.night} 天夜里 {showAuditLog ? '(原始審計)' : ''}</h4>
+                      <ul style={{ listStyleType: 'none', paddingLeft: '5px', margin: 0 }}>
+                        {entries.map((act, actIdx) => (
+                          <li key={actIdx} style={{ fontSize: '0.9rem', color: '#fff', marginBottom: '4px', lineHeight: '1.4' }}>
+                            • {act}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                })
               )}
             </div>
             <button className="btn btn-primary" style={{ width: '100%', marginTop: 'auto' }} onClick={() => setShowHistoryModal(false)}>关闭</button>

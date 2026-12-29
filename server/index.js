@@ -35,11 +35,11 @@ const COMPREHENSIVE_SEQUENCE = [
   '覺醒隱狼',
   '尋香魅影',
   '覺醒狼王',
-  '石像鬼', '機械狼', '魔術師', '守衛', '攝夢人', '狼人', '女巫', '預言家', 
+  '石像鬼', '機械狼', '魔術師', '守衛', '攝夢人', '狼人', '混沌之魔', '灵鹿', '审判官', '女巫', '預言家', 
   '覺醒預言家',
   '通靈師', '獵魔人', '狼王', '獵人', '守墓人'
 ];
-const WOLF_GROUP_ROLES = ['狼人', '狼王', '狼美人', '白狼王', '惡靈騎士', '夢魘', '血月使徒', '覺醒狼王', '覺醒隱狼', '尋香魅影'];
+const WOLF_GROUP_ROLES = ['狼人', '狼王', '狼美人', '白狼王', '惡靈騎士', '夢魘', '血月使徒', '覺醒狼王', '覺醒隱狼', '尋香魅影', '混沌之魔'];
 
 
 function getDefaultSequenceForMode(mode, config = null) {
@@ -52,6 +52,8 @@ function getDefaultSequenceForMode(mode, config = null) {
     rolePool = ['狼人', '狼人', '狼人', '狼王', '預言家', '女巫', '獵人', '攝夢人', '平民', '平民', '平民', '平民'];
   } else if (mode === '機械狼通女獵守') {
     rolePool = ['狼人', '狼人', '狼人', '機械狼', '通靈師', '女巫', '獵人', '守衛', '平民', '平民', '平民', '平民'];
+  } else if (mode === '混沌审判') {
+    rolePool = ['狼人', '狼人', '狼人', '混沌之魔', '預言家', '灵鹿', '审判官', '獵人', '平民', '平民', '平民', '平民'];
   } else if (mode === 'CUSTOM' && config) {
     rolePool = config.rolePool;
   } else {
@@ -148,6 +150,7 @@ io.on('connection', (socket) => {
       status: 'LOBBY', isSimulation: false,
       swappedIds: [],
       nightHistory: [],
+      auditNightHistory: [],
       sheriffEnabled: (config && config.sheriffEnabled) ? config.sheriffEnabled : false,
       sequenceOrder: (config && config.sequenceOrder) ? config.sequenceOrder : getDefaultSequenceForMode(gameMode, config),
       customConfig: config
@@ -209,7 +212,7 @@ io.on('connection', (socket) => {
 
   socket.on('start_game', (roomId) => {
     const room = rooms[roomId];
-    if (room && room.creator === socket.id) {
+    if (room && room.creator === socket.id && room.status === 'LOBBY') {
       const unassigned = room.players.filter(p => p.spot === null);
       room.slots.forEach((slot, index) => {
         if (!slot && unassigned.length > 0) {
@@ -218,13 +221,13 @@ io.on('connection', (socket) => {
           room.slots[index] = p;
         }
       });
-      triggerCountdown(roomId);
+      assignRolesAndStart(roomId);
     }
   });
 
   socket.on('simulate_game', (roomId) => {
     const room = rooms[roomId];
-    if (room && room.creator === socket.id) {
+    if (room && room.creator === socket.id && room.status === 'LOBBY') {
       room.isSimulation = true;
       room.slots.forEach((slot, index) => {
         if (!slot) {
@@ -233,7 +236,7 @@ io.on('connection', (socket) => {
           room.players.push(mockPlayer);
         }
       });
-      triggerCountdown(roomId);
+      assignRolesAndStart(roomId);
     }
   });
 
@@ -244,9 +247,12 @@ io.on('connection', (socket) => {
       roomTimers[roomId] = null;
       room.status = 'LOBBY';
       room.phase = null;
+      room.revealRemaining = null;
       room.currentSequenceId = 0;
       room.isSimulation = false;
       room.swappedIds = [];
+      room.nightHistory = [];
+      room.auditNightHistory = [];
       room.players = room.players.filter(p => !p.isMock);
       room.slots = room.slots.map(s => (s?.isMock ? null : s));
       room.players.forEach(p => { p.ready = false; p.gameRole = null; });
@@ -254,32 +260,11 @@ io.on('connection', (socket) => {
     }
   });
 
-  function triggerCountdown(roomId) {
-    const room = rooms[roomId];
-    if (room.status === 'STARTING') return; 
-    
-    console.log(`[Countdown] Room: ${roomId} - Starting 10s Lobby Countdown`);
-    room.status = 'STARTING';
-    io.to(roomId).emit('room_update', room);
-    
-    let countdown = 10;
-    if (roomTimers[roomId]) clearInterval(roomTimers[roomId]);
-    
-    roomTimers[roomId] = setInterval(() => {
-      countdown--;
-      io.to(roomId).emit('game_countdown', countdown);
-      if (countdown <= 0) {
-        clearInterval(roomTimers[roomId]);
-        roomTimers[roomId] = null;
-        assignRolesAndStart(roomId);
-      }
-    }, 1000);
-  }
-
   async function assignRolesAndStart(roomId) {
     const room = rooms[roomId];
     if (!room || room.status === 'STARTED') return; // Guard against multiple calls
-    console.log(`[Transition] Room: ${roomId} - Assigning Roles & Entering REVEAL Phase`);
+    room.status = 'STARTED'; // Lock synchronously against mobile double-tap races
+    console.log(`[Transition] Room: ${roomId} - Assigning Roles & Entering REVEAL Phase immediately`);
     const rolesMeta = await db.getRoles();
     
     let rolePool = [];
@@ -291,6 +276,8 @@ io.on('connection', (socket) => {
       rolePool = ['狼人', '狼人', '狼人', '狼王', '預言家', '女巫', '獵人', '攝夢人', '平民', '平民', '平民', '平民'];
     } else if (room.mode === '機械狼通女獵守') {
       rolePool = ['狼人', '狼人', '狼人', '機械狼', '通靈師', '女巫', '獵人', '守衛', '平民', '平民', '平民', '平民'];
+    } else if (room.mode === '混沌审判') {
+      rolePool = ['狼人', '狼人', '狼人', '混沌之魔', '預言家', '灵鹿', '审判官', '獵人', '平民', '平民', '平民', '平民'];
     } else if (room.mode === 'CUSTOM' && room.customConfig) {
       rolePool = room.customConfig.rolePool;
     } else {
@@ -307,6 +294,8 @@ io.on('connection', (socket) => {
           // Initialize new role variables
           player.gameRole.claws = meta.name === '覺醒狼王' ? 2 : 0;
           player.gameRole.mimickedFrom = null;
+          player.gameRole.canSelfExplode = meta.name !== '混沌之魔';
+          player.gameRole.hasShot = false;
           if (!player.isMock) io.to(player.id).emit('assign_role', player.gameRole);
         } else {
           console.warn(`[Warning] No role meta found for index ${index} (roleName: ${roleName}). Falling back to Villager.`);
@@ -314,6 +303,8 @@ io.on('connection', (socket) => {
           player.gameRole = { name: villagerMeta.name, alignment: villagerMeta.alignment, description: villagerMeta.description, ability: villagerMeta.ability, isAlive: true };
           player.gameRole.claws = 0;
           player.gameRole.mimickedFrom = null;
+          player.gameRole.canSelfExplode = true;
+          player.gameRole.hasShot = false;
         }
       }
     });
@@ -323,6 +314,8 @@ io.on('connection', (socket) => {
     room.scentKnownWolfSpot = null;
     room.currentSequenceId = 0; 
     room.swappedIds = [];
+    room.nightHistory = [];
+    room.auditNightHistory = [];
     room.round = 0;
     room.nightActions = { 
       killed: null, 
@@ -337,7 +330,15 @@ io.on('connection', (socket) => {
       awakenedSeerVerify: [],
       scentPhantomBonds: [],
       awakenedWolfKingKilled: null,
-      awakenedHiddenWolfMimic: null
+      awakenedHiddenWolfMimic: null,
+      // Chaos demon / spirit deer / judge - initialized at game start
+      chaosDemonUsed: false,
+      chaosDemonSwap: null,
+      spiritDeerActiveUsed: false,
+      spiritDeerPassiveAlive: true,
+      spiritDeerActivatedThisNight: false,
+      judgeUsed: false,
+      judgeTarget: null
     };
 
     // Dynamically filter sequenceOrder based on active roles in the pool
@@ -359,17 +360,20 @@ io.on('connection', (socket) => {
       room.sequenceOrder = COMPREHENSIVE_SEQUENCE.filter(role => activeRoles.has(role));
     }
 
+    // Start 30s Reveal Countdown immediately (server tracks remaining seconds for reconnects)
+    if (roomTimers[roomId]) clearInterval(roomTimers[roomId]);
+    let revealCount = 30;
+    room.revealRemaining = revealCount;
+
     io.to(roomId).emit('room_update', room);
 
     console.log(`[Reveal Phase] Room: ${roomId} - Status is now STARTED. Starting 30s Reveal Timer.`);
 
-    // Start 30s Reveal Countdown
-    if (roomTimers[roomId]) clearInterval(roomTimers[roomId]);
-    let revealCount = 30;
     io.to(roomId).emit('game_countdown', revealCount);
     
     roomTimers[roomId] = setInterval(() => {
       revealCount--;
+      room.revealRemaining = Math.max(0, revealCount);
       io.to(roomId).emit('game_countdown', revealCount);
       if (revealCount <= 0) {
         clearInterval(roomTimers[roomId]);
@@ -390,9 +394,15 @@ io.on('connection', (socket) => {
     room.phase = 'NIGHT_DUSK';
     room.currentNightActions = [];
     if (!room.nightHistory) room.nightHistory = [];
+    if (!room.auditNightHistory) room.auditNightHistory = [];
 
     // Reset nightActions but preserve scentPhantomBonds across nights
     const existingBonds = room.nightActions ? room.nightActions.scentPhantomBonds : [];
+    const chaosDemonUsed = room.nightActions ? room.nightActions.chaosDemonUsed : false;
+    const spiritDeerActiveUsed = room.nightActions ? room.nightActions.spiritDeerActiveUsed : false;
+    const spiritDeerPassiveAlive = room.nightActions ? (room.nightActions.spiritDeerPassiveAlive !== undefined ? room.nightActions.spiritDeerPassiveAlive : true) : true;
+    const judgeUsed = room.nightActions ? room.nightActions.judgeUsed : false;
+
     room.nightActions = { 
       killed: null, 
       verified: null, 
@@ -406,7 +416,15 @@ io.on('connection', (socket) => {
       awakenedSeerVerify: [],
       scentPhantomBonds: existingBonds,
       awakenedWolfKingKilled: null,
-      awakenedHiddenWolfMimic: null
+      awakenedHiddenWolfMimic: null,
+      // Chaos demon / spirit deer / judge - game-long state
+      chaosDemonUsed,
+      chaosDemonSwap: null,         // reset each night
+      spiritDeerActiveUsed,
+      spiritDeerPassiveAlive,
+      spiritDeerActivatedThisNight: false,  // reset each night
+      judgeUsed,
+      judgeTarget: null             // reset each night
     };
 
     // Check for Awakened Hidden Wolf activation
@@ -424,7 +442,7 @@ io.on('connection', (socket) => {
 
   socket.on('enter_night', (roomId) => {
     const room = rooms[roomId];
-    if (!room || room.status !== 'STARTED') return;
+    if (!room || (room.status !== 'STARTED' && !(room.status === 'DAY' && room.phase === 'VOTING'))) return;
     
     // Ensure only creator can start the night
     const player = room.players.find(p => p.id === socket.id);
@@ -464,7 +482,10 @@ io.on('connection', (socket) => {
       '覺醒預言家': 'NIGHT_AWAKENED_SEER',
       '覺醒狼王': 'NIGHT_AWAKENED_WOLF_KING',
       '覺醒隱狼': 'NIGHT_AWAKENED_HIDDEN_WOLF',
-      '尋香魅影': 'NIGHT_SCENT_PHANTOM'
+      '尋香魅影': 'NIGHT_SCENT_PHANTOM',
+      '混沌之魔': 'NIGHT_CHAOS_DEMON',
+      '灵鹿': 'NIGHT_SPIRIT_DEER',
+      '审判官': 'NIGHT_JUDGE',
     };
 
     let nextIndex = currentId - 1;
@@ -488,6 +509,17 @@ io.on('connection', (socket) => {
       } else if (candidateRole === '覺醒狼王') {
         const actor = room.players.find(p => p.gameRole && p.gameRole.name === '覺醒狼王');
         isActive = actor && actor.gameRole.isAlive;
+      } else if (candidateRole === '审判官') {
+        const actor = room.players.find(p => p.gameRole && p.gameRole.name === '审判官' && p.gameRole.isAlive);
+        // Judge can only act from round 2, and only if skill not yet used
+        isActive = actor && room.round >= 2 && !room.nightActions.judgeUsed;
+      } else if (candidateRole === '灵鹿') {
+        const actor = room.players.find(p => p.gameRole && p.gameRole.name === '灵鹿' && p.gameRole.isAlive);
+        isActive = !!actor;
+      } else if (candidateRole === '混沌之魔') {
+        const actor = room.players.find(p => p.gameRole && p.gameRole.name === '混沌之魔' && p.gameRole.isAlive);
+        // Chaos Demon phase is active if alive (can skip too)
+        isActive = !!actor;
       } else {
         const actors = room.players.filter(p => p.gameRole && p.gameRole.name === candidateRole && p.gameRole.isAlive);
         isActive = actors.length > 0;
@@ -530,41 +562,125 @@ io.on('connection', (socket) => {
     if (!room || room.status !== 'NIGHT') return;
     room.status = 'DAY';
     room.phase = 'RESULTS';
-    const { saved } = room.nightActions;
-    const killed = getSwappedTarget(room, room.nightActions.killed);
-    const poisoned = getSwappedTarget(room, room.nightActions.poisoned);
-    const guarded = getSwappedTarget(room, room.nightActions.guarded);
-    const dreaming = getSwappedTarget(room, room.nightActions.dreaming);
-    const hunted = getSwappedTarget(room, room.nightActions.hunted);
-    const results = [];
     
-    // 1. Determine Night Deaths
+    const na = room.nightActions;
+    const { saved } = na;
+    const guarded = getSwappedTarget(room, na.guarded);
+    const dreaming = getSwappedTarget(room, na.dreaming);
+    
+    // Snapshot original raw actions for separate audit log before any resolution/swap edits
+    const rawAuditActions = room.currentNightActions && room.currentNightActions.length > 0
+      ? [...room.currentNightActions]
+      : ['無任何夜間行動提交。'];
+    const resolutionNotes = [];
+
+    // ─── Spirit Deer Peace Night (Active Skill) ───
+    // If spirit deer activated peace night, wolf kill and judge execution fail
+    let effectiveKilled = na.spiritDeerActivatedThisNight ? null : getSwappedTarget(room, na.killed);
+    let effectiveJudgeTarget = na.spiritDeerActivatedThisNight ? null : getSwappedTarget(room, na.judgeTarget);
+    let effectivePoisoned = getSwappedTarget(room, na.poisoned);
+    let effectiveHunted = getSwappedTarget(room, na.hunted);
+
+    // ─── Chaos Demon Death-Info Swap ───
+    // Kept completely separate from player roles/alignments; only swaps death settlement info
+    let swapPair = null;
+    let swapSpotA = null;
+    let swapSpotB = null;
+    const swapEffectLogs = [];
+
+    if (na.chaosDemonSwap && na.chaosDemonSwap.length === 2 && !na.chaosDemonUsed) {
+      const [swapA, swapB] = na.chaosDemonSwap;
+      const pA = room.players.find(p => p.id === swapA && p.gameRole?.isAlive && !p.gameRole?.hasSelfExploded);
+      const pB = room.players.find(p => p.id === swapB && p.gameRole?.isAlive && !p.gameRole?.hasSelfExploded);
+
+      if (pA && pB) {
+        swapPair = [swapA, swapB];
+        swapSpotA = room.slots.findIndex(s => s?.id === swapA) + 1;
+        swapSpotB = room.slots.findIndex(s => s?.id === swapB) + 1;
+
+        const swapDeathId = (id) => {
+          if (!id) return id;
+          if (id === swapA) return swapB;
+          if (id === swapB) return swapA;
+          return id;
+        };
+
+        const beforeKilled = effectiveKilled;
+        const beforeJudge = effectiveJudgeTarget;
+        const beforePoisoned = effectivePoisoned;
+        const beforeHunted = effectiveHunted;
+
+        effectiveKilled = swapDeathId(effectiveKilled);
+        effectiveJudgeTarget = swapDeathId(effectiveJudgeTarget);
+        effectivePoisoned = swapDeathId(effectivePoisoned);
+        effectiveHunted = swapDeathId(effectiveHunted);
+
+        if (beforeKilled && beforeKilled !== effectiveKilled) {
+          const fromSpot = room.slots.findIndex(s => s?.id === beforeKilled) + 1;
+          const toSpot = room.slots.findIndex(s => s?.id === effectiveKilled) + 1;
+          swapEffectLogs.push(`混沌之魔死亡信息置換生效：狼人擊殺結算由 #${fromSpot} 號改為 #${toSpot} 號玩家`);
+        }
+        if (beforeJudge && beforeJudge !== effectiveJudgeTarget) {
+          const fromSpot = room.slots.findIndex(s => s?.id === beforeJudge) + 1;
+          const toSpot = room.slots.findIndex(s => s?.id === effectiveJudgeTarget) + 1;
+          swapEffectLogs.push(`混沌之魔死亡信息置換生效：審判官審判決算由 #${fromSpot} 號改為 #${toSpot} 號玩家`);
+        }
+        if (beforePoisoned && beforePoisoned !== effectivePoisoned) {
+          const fromSpot = room.slots.findIndex(s => s?.id === beforePoisoned) + 1;
+          const toSpot = room.slots.findIndex(s => s?.id === effectivePoisoned) + 1;
+          swapEffectLogs.push(`混沌之魔死亡信息置換生效：女巫毒殺結算由 #${fromSpot} 號改為 #${toSpot} 號玩家`);
+        }
+        if (beforeHunted && beforeHunted !== effectiveHunted) {
+          const fromSpot = room.slots.findIndex(s => s?.id === beforeHunted) + 1;
+          const toSpot = room.slots.findIndex(s => s?.id === effectiveHunted) + 1;
+          swapEffectLogs.push(`混沌之魔死亡信息置換生效：獵魔人狩獵結算由 #${fromSpot} 號改為 #${toSpot} 號玩家`);
+        }
+
+        // Death-info swap took effect this night; permanently consume Chaos Demon's skill
+        na.chaosDemonUsed = true;
+      }
+    }
+
+    const killed = effectiveKilled;
+    const poisoned = effectivePoisoned;
+    const hunted = effectiveHunted;
+    const judgeTarget = effectiveJudgeTarget;
+
+    const results = [];
     const deathMap = new Set();
 
-    // -- Werewolf Kill vs Guard/Witch --
+    // ─── Werewolf Kill vs Guard/Witch/Spirit Deer ───
     if (killed) {
       const isGuarded = (guarded === killed);
       const isSaved = saved;
-      
-      if (isGuarded && isSaved) {
-        // Milk Through (奶穿)
-        deathMap.add(killed);
-      } else if (!isGuarded && !isSaved) {
-        // Normal Kill
-        deathMap.add(killed);
+      const wolfKillIsLethal = (isGuarded && isSaved) || (!isGuarded && !isSaved);
+
+      if (wolfKillIsLethal) {
+        const spiritDeerPlayer = room.players.find(p => p.gameRole?.name === '灵鹿' && p.gameRole?.isAlive);
+        const isSpiritDeerTarget = spiritDeerPlayer && killed === spiritDeerPlayer.id;
+
+        if (isSpiritDeerTarget && na.spiritDeerPassiveAlive) {
+          // Passive triggers: spirit deer survives, passive consumed, active permanently disabled
+          na.spiritDeerPassiveAlive = false;
+          na.spiritDeerActiveUsed = true;
+          const note = `灵鹿被動技能觸發：成功抵禦狼人攻擊，被動永久消耗，主動技能同時失效`;
+          resolutionNotes.push(note);
+          logNightAction(room, note);
+        } else {
+          deathMap.add(killed);
+        }
       }
-      // If (Guarded and !Saved) or (!Guarded and Saved), player survives.
     }
 
-    // -- Witch Poison --
+    // ─── Witch Poison ───
     if (poisoned) {
       const target = room.players.find(p => p.id === poisoned);
-      if (target && target.gameRole.name !== '獵魔人') { // Demon Hunter is immune
+      if (target && target.gameRole.name !== '獵魔人') {
         deathMap.add(poisoned);
       }
     }
 
-    // -- Demon Hunter Hunt --
+    // ─── Demon Hunter Hunt ───
     if (hunted) {
       const target = room.players.find(p => p.id === hunted);
       const hunter = room.players.find(p => p.gameRole.name === '獵魔人');
@@ -575,27 +691,43 @@ io.on('connection', (socket) => {
       }
     }
 
-    // -- Dreamcatcher Logic (Simplified) --
+    // ─── Judge Execution ───
+    if (judgeTarget) {
+      const target = room.players.find(p => p.id === judgeTarget && p.gameRole?.isAlive);
+      if (target) {
+        const spiritDeerPlayer = room.players.find(p => p.gameRole?.name === '灵鹿' && p.gameRole?.isAlive);
+        const isSpiritDeerTarget = spiritDeerPlayer && judgeTarget === spiritDeerPlayer.id;
+
+        if (isSpiritDeerTarget && na.spiritDeerPassiveAlive) {
+          na.spiritDeerPassiveAlive = false;
+          na.spiritDeerActiveUsed = true;
+          const note = `灵鹿被動技能觸發：成功抵禦審判官審判，被動永久消耗，主動技能同時失效`;
+          resolutionNotes.push(note);
+          logNightAction(room, note);
+        } else {
+          deathMap.add(judgeTarget);
+        }
+      }
+    }
+
+    // ─── Dreamcatcher Logic ───
     if (dreaming) {
-      // Immune to night damage (already handled by not adding to deathMap if dreaming?)
-      // Actually, if dreaming is target of kill/poison, they survive.
-      // But if Dreamcatcher dies, target dies.
       const dreamcatcher = room.players.find(p => p.gameRole.name === '攝夢人');
       if (dreamcatcher && deathMap.has(dreamcatcher.id)) {
         deathMap.add(dreaming);
       }
     }
 
-    // -- Scent-Seeking Phantom Binding --
+    // ─── Scent-Seeking Phantom Binding ───
     let linkKilledId = null;
-    if (!room.isBondTriggered && room.nightActions.scentPhantomBonds && room.nightActions.scentPhantomBonds.length === 2) {
-      const [b1, b2] = room.nightActions.scentPhantomBonds;
+    if (!room.isBondTriggered && na.scentPhantomBonds && na.scentPhantomBonds.length === 2) {
+      const [b1, b2] = na.scentPhantomBonds;
       const b1Swapped = getSwappedTarget(room, b1);
       const b2Swapped = getSwappedTarget(room, b2);
-      
+
       const b1Dies = deathMap.has(b1Swapped);
       const b2Dies = deathMap.has(b2Swapped);
-      
+
       if (b1Dies && !b2Dies) {
         deathMap.add(b2Swapped);
         linkKilledId = b2Swapped;
@@ -611,26 +743,70 @@ io.on('connection', (socket) => {
       }
     }
 
-    // 2. Apply Deaths & Collect Results
+    // ─── Apply Deaths & Collect Results ───
     deathMap.forEach(pid => {
       const p = room.players.find(p => p.id === pid);
       if (p && p.gameRole.isAlive) {
         p.gameRole.isAlive = false;
         results.push({ name: p.name, id: p.id, type: 'died' });
-        
-        // Special Gun / Claws Status
+
+        // Gun/Claws Status
         const hasWolfClaw = p.gameRole.claws > 0;
+        const isJudgeKill = (pid === judgeTarget);
+
         if (p.gameRole.name === '獵人' || p.gameRole.name === '狼王' || p.gameRole.name === '覺醒狼王' || hasWolfClaw) {
           const isLinkKilled = (pid === linkKilledId);
-          p.gameRole.canShoot = (!poisoned || poisoned !== pid) && !isLinkKilled;
+          const isPoisoned = poisoned === pid;
+          // Hunter killed by Judge (directly or via Chaos Demon swap) cannot shoot
+          const isJudgeKilledHunter = isJudgeKill && p.gameRole.name === '獵人';
+          p.gameRole.canShoot = !isPoisoned && !isLinkKilled && !isJudgeKilledHunter;
         }
       }
     });
 
+    // ─── Night History Logs (Creator Final Log vs Separate Audit Log) ───
     if (!room.nightHistory) room.nightHistory = [];
+    if (!room.auditNightHistory) room.auditNightHistory = [];
+
+    // 1. Preserve original raw action records separately for auditing
+    room.auditNightHistory.push({
+      night: room.round || 1,
+      actions: rawAuditActions
+    });
+
+    // 2. Build creator's final night history log reflecting Chaos Demon swap
+    const finalNightActions = rawAuditActions.map(entry => {
+      if (!swapPair) return entry;
+      const deathPrefixes = ['狼人擊殺：', '审判官：審判 ', '女巫毒殺：', '獵魔人狩獵：'];
+      const isDeathAction = deathPrefixes.some(prefix => entry.startsWith(prefix));
+      if (!isDeathAction) return entry;
+
+      const tokenA = `#${swapSpotA} 玩家`;
+      const tokenB = `#${swapSpotB} 玩家`;
+      if (entry.includes(tokenA)) {
+        return entry.replace(tokenA, `${tokenB}（死亡信息置換）`);
+      }
+      if (entry.includes(tokenB)) {
+        return entry.replace(tokenB, `${tokenA}（死亡信息置換）`);
+      }
+      return entry;
+    });
+
+    swapEffectLogs.forEach(msg => finalNightActions.push(msg));
+    if (na.spiritDeerActivatedThisNight) {
+      finalNightActions.push(`灵鹿平安夜生效：當晚狼人擊殺及審判官審判均失效`);
+    }
+    resolutionNotes.forEach(msg => finalNightActions.push(msg));
+
+    const finalDeathSummary = results.length === 0
+      ? '結算結果：昨晚是平安夜，無人死亡'
+      : `結算結果：出局玩家為 ${results.map(r => `#${room.slots.findIndex(s => s?.id === r.id) + 1} ${r.name}`).join('、')}`;
+    finalNightActions.push(finalDeathSummary);
+
     room.nightHistory.push({
       night: room.round || 1,
-      actions: room.currentNightActions && room.currentNightActions.length > 0 ? [...room.currentNightActions] : ["無任何夜間行動提交。"]
+      actions: finalNightActions,
+      auditActions: rawAuditActions
     });
 
     room.nightResults = results;
@@ -672,8 +848,8 @@ io.on('connection', (socket) => {
     const player = room.players.find(p => p.id === socket.id);
     if (WOLF_GROUP_ROLES.includes(player?.gameRole?.name) || (room.isSimulation && socket.id === room.creator)) {
       const target = room.players.find(p => p.id === targetId);
-      if (target && target.gameRole?.name === '狼王') {
-        console.warn(`[Warning] Attempted to kill Wolf King ${target.name}. Action blocked.`);
+      if (target && (target.gameRole?.name === '狼王' || target.gameRole?.name === '混沌之魔')) {
+        console.warn(`[Warning] Attempted to kill ${target.gameRole.name} (${target.name}). Action blocked.`);
         return;
       }
       room.nightActions.killed = targetId;
@@ -752,7 +928,7 @@ io.on('connection', (socket) => {
     if (!room || room.phase !== 'NIGHT_MAGICIAN') return;
     
     // Validate target length and that they are alive
-    if (!Array.isArray(targets) || targets.length !== 2) return;
+    if (!Array.isArray(targets) || targets.length !== 2 || targets[0] === targets[1]) return;
     const p1 = room.players.find(p => p.id === targets[0]);
     const p2 = room.players.find(p => p.id === targets[1]);
     if (!p1 || !p2 || !p1.gameRole.isAlive || !p2.gameRole.isAlive) return;
@@ -929,6 +1105,162 @@ io.on('connection', (socket) => {
     const spot2 = room.slots.findIndex(s => s?.id === targets[1]) + 1;
     logNightAction(room, `尋香魅影綁定：#${spot1} 和 #${spot2} 玩家`);
     console.log(`[Scent Phantom] Bound: ${targets.join(' and ')}`);
+    io.to(roomId).emit('room_update', room);
+  });
+
+  // --- CHAOS DEMON: Death Info Swap ---
+  socket.on('chaos_demon_swap', ({ roomId, targets }) => {
+    const room = rooms[roomId];
+    if (!room || room.phase !== 'NIGHT_CHAOS_DEMON') return;
+    if (!Array.isArray(targets) || targets.length !== 2 || targets[0] === targets[1]) return;
+
+    let actor = room.players.find(p => p.id === socket.id);
+    if (room.isSimulation && socket.id === room.creator) {
+      actor = room.players.find(p => p.gameRole?.name === '混沌之魔');
+    }
+    if (!actor || actor.gameRole?.name !== '混沌之魔') return;
+
+    // Must not already be used
+    if (room.nightActions.chaosDemonUsed) return;
+
+    // Both targets must be alive
+    const p1 = room.players.find(p => p.id === targets[0] && p.gameRole?.isAlive);
+    const p2 = room.players.find(p => p.id === targets[1] && p.gameRole?.isAlive);
+    if (!p1 || !p2) return;
+
+    room.nightActions.chaosDemonSwap = targets;
+    const spot1 = room.slots.findIndex(s => s?.id === targets[0]) + 1;
+    const spot2 = room.slots.findIndex(s => s?.id === targets[1]) + 1;
+    // Log the raw action (audit trail)
+    logNightAction(room, `混沌之魔死亡信息置換：#${spot1} 和 #${spot2} 玩家`);
+    console.log(`[Chaos Demon] Swap registered: ${targets.join(' <-> ')}`);
+    io.to(roomId).emit('room_update', room);
+  });
+
+  socket.on('chaos_demon_skip', ({ roomId }) => {
+    const room = rooms[roomId];
+    if (!room || room.phase !== 'NIGHT_CHAOS_DEMON') return;
+    logNightAction(room, `混沌之魔：跳過置換`);
+    io.to(roomId).emit('room_update', room);
+  });
+
+  // --- SPIRIT DEER ---
+  socket.on('spirit_deer_action', ({ roomId, action }) => {
+    const room = rooms[roomId];
+    if (!room || room.phase !== 'NIGHT_SPIRIT_DEER') return;
+
+    let actor = room.players.find(p => p.id === socket.id);
+    if (room.isSimulation && socket.id === room.creator) {
+      actor = room.players.find(p => p.gameRole?.name === '灵鹿');
+    }
+    if (!actor || actor.gameRole?.name !== '灵鹿') return;
+
+    if (action === 'activate') {
+      // Can only activate if passive is still alive and active not yet used
+      if (room.nightActions.spiritDeerActiveUsed || !room.nightActions.spiritDeerPassiveAlive) return;
+      room.nightActions.spiritDeerActivatedThisNight = true;
+      room.nightActions.spiritDeerActiveUsed = true;
+      logNightAction(room, `灵鹿：發動平安夜主動技能`);
+    } else {
+      logNightAction(room, `灵鹿：選擇不發動主動技能`);
+    }
+    io.to(roomId).emit('room_update', room);
+  });
+
+  // --- JUDGE ---
+  socket.on('judge_action', ({ roomId, targetId }) => {
+    const room = rooms[roomId];
+    if (!room || room.phase !== 'NIGHT_JUDGE') return;
+    if (room.nightActions.judgeUsed) return;
+
+    let actor = room.players.find(p => p.id === socket.id);
+    if (room.isSimulation && socket.id === room.creator) {
+      actor = room.players.find(p => p.gameRole?.name === '审判官');
+    }
+    if (!actor || actor.gameRole?.name !== '审判官') return;
+
+    // Skill is consumed on activation (whether or not target is selected)
+    room.nightActions.judgeUsed = true;
+    room.nightActions.judgeTarget = targetId || null;
+
+    if (targetId) {
+      const target = room.players.find(p => p.id === targetId);
+      const spot = target ? (room.slots.findIndex(s => s?.id === targetId) + 1) : '?';
+      logNightAction(room, `审判官：審判 #${spot} 玩家`);
+    } else {
+      logNightAction(room, `审判官：三方未達成一致，無人被審判`);
+    }
+    io.to(roomId).emit('room_update', room);
+  });
+
+  socket.on('judge_skip', ({ roomId }) => {
+    const room = rooms[roomId];
+    if (!room || room.phase !== 'NIGHT_JUDGE') return;
+    // Skipping does NOT consume the judge skill
+    logNightAction(room, `审判官：本夜選擇不發動審判技能`);
+    io.to(roomId).emit('room_update', room);
+  });
+
+  // --- REACTIVE HUNTER / WOLF KING GUNSHOT (with Spirit Deer Passive Check) ---
+  socket.on('hunter_shoot', ({ roomId, targetId, shooterId }) => {
+    const room = rooms[roomId];
+    if (!room) return;
+
+    let shooter = room.players.find(p => p.id === socket.id);
+    if (room.isSimulation && socket.id === room.creator) {
+      shooter = shooterId
+        ? room.players.find(p => p.id === shooterId)
+        : room.players.find(p => p.gameRole && !p.gameRole.isAlive && p.gameRole.canShoot && !p.gameRole.hasShot);
+    }
+
+    if (!shooter || !shooter.gameRole || shooter.gameRole.isAlive || !shooter.gameRole.canShoot || shooter.gameRole.hasShot) {
+      return;
+    }
+
+    shooter.gameRole.hasShot = true;
+    shooter.gameRole.canShoot = false;
+
+    if (!targetId) {
+      io.to(roomId).emit('game_log', `${shooter.gameRole.name} ${shooter.name} 選擇不開槍。`);
+      io.to(roomId).emit('room_update', room);
+      return;
+    }
+
+    const target = room.players.find(p => p.id === targetId && p.gameRole?.isAlive);
+    if (!target) {
+      io.to(roomId).emit('room_update', room);
+      return;
+    }
+
+    const targetSpot = room.slots.findIndex(s => s?.id === targetId) + 1;
+    const isHunterShot = shooter.gameRole.name === '獵人';
+
+    // Spirit Deer passive shield blocks Hunter reactive gunshot
+    if (isHunterShot && target.gameRole.name === '灵鹿' && room.nightActions?.spiritDeerPassiveAlive) {
+      room.nightActions.spiritDeerPassiveAlive = false;
+      room.nightActions.spiritDeerActiveUsed = true;
+      const msg = `灵鹿被動技能觸發：成功抵禦獵人槍殺（#${targetSpot} ${target.name} 存活），被動永久消耗，主動技能同時失效`;
+      if (room.nightHistory && room.nightHistory.length > 0) {
+        room.nightHistory[room.nightHistory.length - 1].actions.push(msg);
+      }
+      io.to(roomId).emit('game_log', msg);
+      io.to(roomId).emit('room_update', room);
+      return;
+    }
+
+    target.gameRole.isAlive = false;
+    const shotMsg = `${shooter.gameRole.name} 開槍帶走了 #${targetSpot} ${target.name}！`;
+    if (room.nightHistory && room.nightHistory.length > 0) {
+      room.nightHistory[room.nightHistory.length - 1].actions.push(shotMsg);
+    }
+    io.to(roomId).emit('game_log', shotMsg);
+
+    const partner = checkPhantomBondDeath(room, target.id);
+    if (partner) {
+      partner.gameRole.canShoot = false;
+      io.to(roomId).emit('game_log', `【生死連結】玩家 ${partner.name} 隨之出局！`);
+    }
+
     io.to(roomId).emit('room_update', room);
   });
   socket.on('knight_duel', ({ roomId, targetId }) => {
