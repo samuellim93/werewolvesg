@@ -5,7 +5,15 @@ import CustomModeModal from './CustomModeModal';
 function Lobby({ user, onLogout, onCreateRoom, onJoinRoom, onOpenVotes }) {
   const [searchId, setSearchId] = useState('');
   const [showCustomModal, setShowCustomModal] = useState(false);
+  const [customModalPax, setCustomModalPax] = useState(12);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [lobbyActionTab, setLobbyActionTab] = useState('join');
+  const [selectedPaxTab, setSelectedPaxTab] = useState(12);
+
+  const openCustomModal = (pax = 12) => {
+    setCustomModalPax(pax);
+    setShowCustomModal(true);
+  };
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -16,47 +24,65 @@ function Lobby({ user, onLogout, onCreateRoom, onJoinRoom, onOpenVotes }) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [drawerOpen]);
 
+  const PAX_TABS = [9, 10, 11, 12];
+
   const GAME_MODES = [
     {
       id: 'chaos-demon-judge',
+      pax: 12,
       name: '混沌之魔 vs 审判官 · 12 人場',
       description: '配置：混沌之魔、3 狼人、預言家、灵鹿、审判官、獵人、4 平民。全新陣營博弈：死亡信息置換、平安夜守護與審判對決。',
       serverMode: '混沌审判'
     },
     {
       id: 'scent-phantom-awakened-seer',
+      pax: 12,
       name: '尋香識命 · 12 人場',
       description: '配置：尋香魅影、3 狼人、覺醒預言家、女巫、獵人、守衛、4 平民。尋香魅影首夜隨機知曉一名狼人位置。',
       serverMode: '尋香識命'
     },
     {
       id: 'pre-witch-hunter-idiot',
+      pax: 12,
       name: '預女獵白 · 標準 12 人場',
       description: '最經典的競技板子，博弈平衡性極佳。',
       serverMode: '預女獵白'
     },
     {
       id: 'wolf-king-dreamcatcher',
+      pax: 12,
       name: '狼王 & 攝夢人 · 12 人場',
       description: '狼王帶隊，攝夢人守護夢境。',
       serverMode: '狼王攝夢人'
     },
     {
       id: 'mech-wolf-psychic',
+      pax: 12,
       name: '機械狼 vs 通女獵守 · 12 人場',
       description: '機械狼學習技能，通靈師洞察真偽。',
       serverMode: '機械狼通女獵守'
     },
     {
       id: 'pre-witch-hunter',
+      pax: 9,
       name: '預女獵 · 標準 9 人場',
       description: '快節奏經典局，適合新老玩家快速上手。',
       serverMode: '預女獵'
     }
   ];
 
+  const filteredModes = GAME_MODES.filter(mode => mode.pax === selectedPaxTab);
+
   return (
-    <div className="card card-wide dashboard">
+    <>
+      {createPortal(
+        <div className="lobby-bg-layer" aria-hidden="true">
+          <img src="/background.jpg" alt="" className="lobby-bg-image" />
+          <div className="lobby-bg-overlay" />
+        </div>,
+        document.body
+      )}
+      <div className="card card-wide dashboard lobby-glass-card">
       <div className="lobby-header">
         <img
           src="/logo.png"
@@ -130,59 +156,109 @@ function Lobby({ user, onLogout, onCreateRoom, onJoinRoom, onOpenVotes }) {
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', marginBottom: '40px' }}>
         
-        {/* 🚪 Join Room Section (Now on Top) */}
-        <div className="card" style={{ background: 'rgba(255, 255, 255, 0.02)', padding: '25px', width: '100%', maxWidth: 'none', display: 'flex', flexDirection: 'column', textAlign: 'center' }}>
-          <h3 style={{ marginBottom: '15px' }}>加入现有房间 (E.g. 9999)</h3>
-          <div style={{ display: 'flex', gap: '10px', maxWidth: '400px', margin: '0 auto', width: '100%', flexWrap: 'wrap' }}>
-            <input 
-              type="text" 
-              inputMode="numeric"
-              pattern="[0-9]*"
-              maxLength={4}
-              placeholder="0000" 
-              value={searchId}
-              onChange={(e) => setSearchId(e.target.value.replace(/\D/g, '').slice(0, 4))}
-              style={{ textAlign: 'center', fontSize: '1.2rem', letterSpacing: '2px', flex: 1, minWidth: '150px' }}
-            />
-            <button 
-              className="btn btn-secondary btn-fit" 
-              style={{ margin: 0, opacity: searchId.length === 4 ? 1 : 0.5 }} 
-              disabled={searchId.length !== 4}
-              onClick={() => { if (searchId.length === 4) onJoinRoom(searchId); }}
+        {/* 🚪 Unified Join Room / Custom Mode Tabbed Card */}
+        <div className="card lobby-tabs-card">
+          <div className="lobby-tabs-bar">
+            <button
+              type="button"
+              className={`lobby-tab-btn ${lobbyActionTab === 'join' ? 'active' : ''}`}
+              onClick={() => setLobbyActionTab('join')}
             >
-              立即加入
+              加入现有房间
             </button>
+            <button
+              type="button"
+              className={`lobby-tab-btn ${lobbyActionTab === 'custom' ? 'active' : ''}`}
+              onClick={() => setLobbyActionTab('custom')}
+            >
+              自定義模式
+            </button>
+          </div>
+
+          <div className="lobby-tab-body">
+            {lobbyActionTab === 'join' ? (
+              <div className="lobby-join-row">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={4}
+                  placeholder="E.g. 9999"
+                  value={searchId}
+                  onChange={(e) => setSearchId(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && searchId.length === 4) onJoinRoom(searchId);
+                  }}
+                  style={{ textAlign: 'center', fontSize: '1.2rem', letterSpacing: '2px', flex: 1, minWidth: '140px' }}
+                />
+                <button
+                  className="btn btn-secondary btn-fit"
+                  style={{ margin: 0, opacity: searchId.length === 4 ? 1 : 0.5 }}
+                  disabled={searchId.length !== 4}
+                  onClick={() => { if (searchId.length === 4) onJoinRoom(searchId); }}
+                >
+                  立即加入
+                </button>
+              </div>
+            ) : (
+              <button
+                className="btn btn-primary btn-fit"
+                style={{ margin: '0 auto' }}
+                onClick={() => openCustomModal(12)}
+              >
+                開啟自定義配置
+              </button>
+            )}
           </div>
         </div>
 
-        {/* 🛠️ Custom Mode Section */}
-        <div className="card" style={{ background: 'rgba(255, 191, 0, 0.05)', borderColor: 'rgba(255, 191, 0, 0.3)', padding: '25px', width: '100%', maxWidth: 'none', display: 'flex', flexDirection: 'column', textAlign: 'center' }}>
-          <h3 style={{ color: 'var(--amber-glow)', marginBottom: '15px' }}>自定義模式</h3>
-          <button className="btn btn-primary btn-fit" style={{ margin: '0 auto' }} onClick={() => setShowCustomModal(true)}>開啟自定義配置</button>
-        </div>
+        {/* 🃏 Game Modes Section (4 Pax Tabs Side by Side) */}
+        <div className="card lobby-tabs-card">
+          <div className="lobby-pax-tabs-bar">
+            {PAX_TABS.map(pax => (
+              <button
+                key={pax}
+                type="button"
+                className={`lobby-tab-btn lobby-pax-tab-btn ${selectedPaxTab === pax ? 'active' : ''}`}
+                onClick={() => setSelectedPaxTab(pax)}
+              >
+                {pax} 人局
+              </button>
+            ))}
+          </div>
 
-        {/* 🃏 Game Modes Section (Now Below) */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          {GAME_MODES.map(mode => (
-            <div key={mode.id} className="card" style={{ background: 'rgba(255, 191, 0, 0.05)', padding: '25px', width: '100%', maxWidth: 'none', textAlign: 'left', border: '1px solid rgba(255, 191, 0, 0.2)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '15px' }}>
-                <div style={{ flex: 1, minWidth: '250px' }}>
-                  <h3 style={{ marginBottom: '8px', fontSize: '1.2rem' }}>模式：{mode.name}</h3>
-                  <p style={{ fontSize: '0.9rem', color: 'var(--text-dim)' }}>{mode.description}</p>
+          <div className="lobby-modes-body">
+            {filteredModes.length > 0 ? (
+              filteredModes.map(mode => (
+                <div key={mode.id} className="lobby-mode-item">
+                  <div style={{ flex: 1, minWidth: '220px' }}>
+                    <h3 style={{ marginBottom: '8px', fontSize: '1.15rem' }}>模式：{mode.name}</h3>
+                    <p style={{ fontSize: '0.9rem', color: 'var(--text-dim)', lineHeight: '1.5' }}>{mode.description}</p>
+                  </div>
+                  <button className="btn btn-primary btn-fit" style={{ margin: 0 }} onClick={() => onCreateRoom(mode.serverMode)}>创建房间</button>
                 </div>
-                <button className="btn btn-primary btn-fit" style={{ margin: 0 }} onClick={() => onCreateRoom(mode.serverMode)}>创建房间</button>
+              ))
+            ) : (
+              <div className="lobby-modes-empty">
+                <p style={{ fontSize: '0.9rem', color: 'var(--text-dim)', marginBottom: '16px' }}>
+                  暫無 {selectedPaxTab} 人預設板子，敬請期待...
+                </p>
+                <button
+                  className="btn btn-primary btn-fit"
+                  style={{ margin: '0 auto' }}
+                  onClick={() => openCustomModal(selectedPaxTab)}
+                >
+                  使用自定義模式 ({selectedPaxTab} 人)
+                </button>
               </div>
-            </div>
-          ))}
-          
-          <div className="card" style={{ background: 'rgba(255, 255, 255, 0.01)', border: '1px dashed rgba(255,255,255,0.1)', padding: '15px', textAlign: 'center', opacity: 0.6 }}>
-            <p style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>更多模式（如 9 人速爽场）敬请期待...</p>
+            )}
           </div>
         </div>
 
       </div>
       {showCustomModal && (
         <CustomModeModal 
+          initialPax={customModalPax}
           onClose={() => setShowCustomModal(false)}
           onCreateRoom={(mode, config) => {
             setShowCustomModal(false);
@@ -190,7 +266,8 @@ function Lobby({ user, onLogout, onCreateRoom, onJoinRoom, onOpenVotes }) {
           }}
         />
       )}
-    </div>
+      </div>
+    </>
   );
 }
 

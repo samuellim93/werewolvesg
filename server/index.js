@@ -14,6 +14,8 @@ app.use(express.static(path.join(__dirname, '../client/dist')));
 
 const server = http.createServer(app);
 const io = new Server(server, {
+  pingInterval: 25000,
+  pingTimeout: 60000,
   connectionStateRecovery: {
     maxDisconnectionDuration: 2 * 60 * 1000, // 2 minutes session recovery
     skipMiddlewares: true,
@@ -27,7 +29,9 @@ const io = new Server(server, {
 const rooms = {};
 const roomTimers = {};
 const disconnectTimers = {};
-const DISCONNECT_GRACE_PERIOD = 30000; // 30 seconds
+const abandonedRoomTimers = {};
+const LOBBY_DISCONNECT_GRACE_PERIOD = 3 * 60 * 1000; // 3 minutes in LOBBY
+const ABANDONED_ROOM_TIMEOUT = 30 * 60 * 1000; // 30 minutes if all humans are offline
 
 
 const COMPREHENSIVE_SEQUENCE = [
@@ -131,20 +135,112 @@ function logNightAction(room, message) {
   console.log(`[Night Log] Room ${room.id}: ${message}`);
 }
 
+function remapPlayerSocketId(room, oldId, newId) {
+  if (!room || !oldId || !newId || oldId === newId) return;
+  if (room.creator === oldId) room.creator = newId;
+
+  if (Array.isArray(room.swappedIds)) {
+    room.swappedIds = room.swappedIds.map(id => (id === oldId ? newId : id));
+  }
+  if (Array.isArray(room.nightResults)) {
+    room.nightResults.forEach(res => {
+      if (res && res.id === oldId) res.id = newId;
+    });
+  }
+  if (room.nightActions) {
+    const singleFields = [
+      'killed', 'verified', 'poisoned', 'guarded', 'dreaming',
+      'feared', 'hunted', 'awakenedWolfKingKilled', 'awakenedHiddenWolfMimic', 'judgeTarget'
+    ];
+    singleFields.forEach(field => {
+      if (room.nightActions[field] === oldId) {
+        room.nightActions[field] = newId;
+      }
+    });
+    const arrayFields = ['magicianSwaps', 'awakenedSeerVerify', 'scentPhantomBonds', 'chaosDemonSwap'];
+    arrayFields.forEach(field => {
+      if (Array.isArray(room.nightActions[field])) {
+        room.nightActions[field] = room.nightActions[field].map(id => (id === oldId ? newId : id));
+      }
+    });
+  }
+}
+
+function clearAbandonedRoomTimer(roomId) {
+  if (abandonedRoomTimers[roomId]) {
+    clearTimeout(abandonedRoomTimers[roomId]);
+    delete abandonedRoomTimers[roomId];
+  }
+}
+
+function scheduleAbandonedRoomCheck(roomId) {
+  const room = rooms[roomId];
+  if (!room) return;
+  const humans = room.players.filter(p => !p.isMock);
+  const allHumansOffline = humans.length === 0 || humans.every(p => p.isOffline);
+  if (!allHumansOffline) {
+    clearAbandonedRoomTimer(roomId);
+    return;
+  }
+  if (abandonedRoomTimers[roomId]) return;
+
+  abandonedRoomTimers[roomId] = setTimeout(() => {
+    const r = rooms[roomId];
+    if (r) {
+      const remainingHumans = r.players.filter(p => !p.isMock);
+      if (remainingHumans.length === 0 || remainingHumans.every(p => p.isOffline)) {
+        if (roomTimers[roomId]) {
+          clearInterval(roomTimers[roomId]);
+          delete roomTimers[roomId];
+        }
+        console.log(`[Cleanup] Room ${roomId} had all humans offline for 30m. Deleting room.`);
+        delete rooms[roomId];
+      }
+    }
+    delete abandonedRoomTimers[roomId];
+  }, ABANDONED_ROOM_TIMEOUT);
+}
+
 io.on('connection', (socket) => {
+  // Handle transparent Socket.io connectionStateRecovery so recovered users aren't kicked
+  if (socket.recovered) {
+    for (const roomId in rooms) {
+      const room = rooms[roomId];
+      const existing = room.players.find(p => p.id === socket.id);
+      if (existing) {
+        existing.isOffline = false;
+        const timerKey = `${roomId}_${existing.clientToken || existing.name}`;
+        if (disconnectTimers[timerKey]) {
+          clearTimeout(disconnectTimers[timerKey]);
+          delete disconnectTimers[timerKey];
+        }
+        clearAbandonedRoomTimer(roomId);
+        console.log(`[Recovery] Socket ${socket.id} (${existing.name}) recovered in room ${roomId}.`);
+        if (existing.gameRole) {
+          socket.emit('assign_role', existing.gameRole);
+        }
+        if (room.phase === 'ROLE_REVEAL' && room.revealRemaining != null) {
+          socket.emit('game_countdown', room.revealRemaining);
+        }
+        io.to(roomId).emit('room_update', room);
+        break;
+      }
+    }
+  }
+
   socket.on('login', (data) => {
     const user = { name: data.type === 'guest' ? data.name : data.username, id: socket.id, role_type: data.type === 'guest' ? 'guest' : 'user' };
     socket.emit('login_success', user);
   });
 
-  socket.on('create_room', ({ user, mode, config }) => {
+  socket.on('create_room', ({ user, mode, config, clientToken }) => {
     const roomId = generateRoomId();
     const gameMode = (mode || '預女獵白').trim();
     const maxPlayers = gameMode === '預女獵' ? 9 : 12;
     
     rooms[roomId] = {
-      id: roomId, creator: socket.id, creatorName: user.name, mode: gameMode,
-      players: [{ ...user, id: socket.id, ready: false, spot: 0, isCreator: true }],
+      id: roomId, creator: socket.id, creatorName: user.name, creatorToken: clientToken || null, mode: gameMode,
+      players: [{ ...user, id: socket.id, clientToken: clientToken || null, ready: false, spot: 0, isCreator: true, isOffline: false }],
       slots: new Array(config ? config.maxPlayers : maxPlayers).fill(null),
       maxPlayers: config ? config.maxPlayers : maxPlayers, 
       status: 'LOBBY', isSimulation: false,
@@ -162,30 +258,83 @@ io.on('connection', (socket) => {
     io.to(roomId).emit('room_update', rooms[roomId]);
   });
 
-  socket.on('join_room', ({ roomId, user }) => {
+  socket.on('join_room', ({ roomId, user, clientToken, isAutoRejoin }) => {
     const room = rooms[roomId];
-    if (!room) return;
-    
-    const existing = room.players.find(p => p.name === user.name);
+    if (!room) {
+      if (isAutoRejoin) {
+        socket.emit('room_not_found', { roomId });
+      } else {
+        socket.emit('error', '房间不存在或已结束。');
+      }
+      return;
+    }
+
+    let existing = null;
+    if (clientToken) {
+      existing = room.players.find(p => p.clientToken && p.clientToken === clientToken);
+    }
+    if (!existing && user?.name) {
+      existing = room.players.find(p => p.name === user.name && (!p.clientToken || !clientToken));
+    }
+
     if (existing) {
+      const oldId = existing.id;
       existing.id = socket.id;
       existing.isOffline = false;
-      if (existing.name === room.creatorName) {
+      if (clientToken && !existing.clientToken) {
+        existing.clientToken = clientToken;
+      }
+
+      remapPlayerSocketId(room, oldId, socket.id);
+
+      const isRoomCreator = existing.isCreator || (clientToken && room.creatorToken && room.creatorToken === clientToken) || existing.name === room.creatorName;
+      if (isRoomCreator) {
         room.creator = socket.id;
         existing.isCreator = true;
       }
-      
-      const timerKey = `${roomId}_${existing.name}`;
-      if (disconnectTimers[timerKey]) {
-        clearTimeout(disconnectTimers[timerKey]);
-        delete disconnectTimers[timerKey];
-        console.log(`[Reconnection] Player ${existing.name} reconnected to room ${roomId}. Cleared disconnect timer.`);
+
+      const tokenTimerKey = `${roomId}_${existing.clientToken || existing.name}`;
+      const nameTimerKey = `${roomId}_${existing.name}`;
+      [tokenTimerKey, nameTimerKey].forEach(key => {
+        if (disconnectTimers[key]) {
+          clearTimeout(disconnectTimers[key]);
+          delete disconnectTimers[key];
+        }
+      });
+      clearAbandonedRoomTimer(roomId);
+      console.log(`[Reconnection] Player ${existing.name} reconnected to room ${roomId} (${oldId} -> ${socket.id}).`);
+
+      socket.join(roomId);
+      if (existing.gameRole) {
+        socket.emit('assign_role', existing.gameRole);
       }
-    } else {
-      if (room.players.length >= room.maxPlayers || room.status !== 'LOBBY') return;
-      room.players.push({ ...user, id: socket.id, ready: false, spot: null, isCreator: user.name === room.creatorName, isOffline: false });
+      if (room.phase === 'ROLE_REVEAL' && room.revealRemaining != null) {
+        socket.emit('game_countdown', room.revealRemaining);
+      }
+      io.to(roomId).emit('room_update', room);
+      return;
     }
-    
+
+    if (room.players.length >= room.maxPlayers || room.status !== 'LOBBY') {
+      if (isAutoRejoin) {
+        socket.emit('room_not_found', { roomId });
+      } else {
+        socket.emit('error', room.status !== 'LOBBY' ? '游戏已开始，无法加入。' : '房间人数已满。');
+      }
+      return;
+    }
+
+    room.players.push({
+      ...user,
+      id: socket.id,
+      clientToken: clientToken || null,
+      ready: false,
+      spot: null,
+      isCreator: user.name === room.creatorName,
+      isOffline: false
+    });
+    clearAbandonedRoomTimer(roomId);
+
     socket.join(roomId);
     io.to(roomId).emit('room_update', room);
   });
@@ -1330,16 +1479,32 @@ io.on('connection', (socket) => {
     if (room) {
       const player = room.players.find(p => p.id === socket.id);
       if (player) {
-        const timerKey = `${roomId}_${player.name}`;
-        if (disconnectTimers[timerKey]) {
-          clearTimeout(disconnectTimers[timerKey]);
-          delete disconnectTimers[timerKey];
-        }
+        const tokenTimerKey = `${roomId}_${player.clientToken || player.name}`;
+        const nameTimerKey = `${roomId}_${player.name}`;
+        [tokenTimerKey, nameTimerKey].forEach(key => {
+          if (disconnectTimers[key]) {
+            clearTimeout(disconnectTimers[key]);
+            delete disconnectTimers[key];
+          }
+        });
         if (player.spot !== null) room.slots[player.spot] = null;
         room.players = room.players.filter(p => p.id !== socket.id);
         socket.leave(roomId);
-        if (room.players.length === 0) delete rooms[roomId];
-        else io.to(roomId).emit('room_update', room);
+        if (room.players.length === 0) {
+          clearAbandonedRoomTimer(roomId);
+          delete rooms[roomId];
+        } else {
+          if (room.creator === socket.id) {
+            const nextHuman = room.players.find(pl => !pl.isMock);
+            if (nextHuman) {
+              room.creator = nextHuman.id;
+              room.creatorName = nextHuman.name;
+              room.creatorToken = nextHuman.clientToken || null;
+              nextHuman.isCreator = true;
+            }
+          }
+          io.to(roomId).emit('room_update', room);
+        }
       }
     }
   });
@@ -1353,36 +1518,50 @@ io.on('connection', (socket) => {
         if (p.isMock) {
           if (p.spot !== null) room.slots[p.spot] = null;
           room.players.splice(pIdx, 1);
-          if (room.players.length === 0) delete rooms[roomId];
-          else io.to(roomId).emit('room_update', room);
+          if (room.players.length === 0) {
+            clearAbandonedRoomTimer(roomId);
+            delete rooms[roomId];
+          } else io.to(roomId).emit('room_update', room);
           continue;
         }
 
         p.isOffline = true;
-        console.log(`[Disconnection] Player ${p.name} disconnected from room ${roomId}. Starting 30s grace period.`);
         io.to(roomId).emit('room_update', room);
 
-        const timerKey = `${roomId}_${p.name}`;
+        // Always monitor for completely abandoned rooms (all humans offline for 30m)
+        scheduleAbandonedRoomCheck(roomId);
+
+        // During an active game (STARTED / NIGHT / DAY), NEVER kick players for switching tabs or locking phones
+        if (room.status !== 'LOBBY') {
+          console.log(`[Disconnection] Player ${p.name} went offline during active game (${room.status}) in room ${roomId}. Preserving seat for reconnect.`);
+          continue;
+        }
+
+        console.log(`[Disconnection] Player ${p.name} disconnected in LOBBY of room ${roomId}. Starting ${LOBBY_DISCONNECT_GRACE_PERIOD / 1000}s grace period.`);
+        const timerKey = `${roomId}_${p.clientToken || p.name}`;
         if (disconnectTimers[timerKey]) clearTimeout(disconnectTimers[timerKey]);
 
         disconnectTimers[timerKey] = setTimeout(() => {
           const r = rooms[roomId];
-          if (r) {
-            const idx = r.players.findIndex(player => player.name === p.name);
-            if (idx !== -1) {
+          if (r && r.status === 'LOBBY') {
+            const idx = r.players.findIndex(player => (p.clientToken ? player.clientToken === p.clientToken : player.name === p.name));
+            if (idx !== -1 && r.players[idx].isOffline) {
               const playerToRemove = r.players[idx];
-              console.log(`[Disconnection] Grace period expired for ${playerToRemove.name} in room ${roomId}. Removing from room.`);
+              console.log(`[Disconnection] Lobby grace period expired for ${playerToRemove.name} in room ${roomId}. Removing from room.`);
               
               if (playerToRemove.spot !== null) r.slots[playerToRemove.spot] = null;
               r.players.splice(idx, 1);
 
               if (r.players.length === 0 || (r.creator === playerToRemove.id && r.isSimulation)) {
+                clearAbandonedRoomTimer(roomId);
                 delete rooms[roomId];
               } else {
                 if (r.creator === playerToRemove.id) {
                   const nextHuman = r.players.find(pl => !pl.isMock);
                   if (nextHuman) {
                     r.creator = nextHuman.id;
+                    r.creatorName = nextHuman.name;
+                    r.creatorToken = nextHuman.clientToken || null;
                     nextHuman.isCreator = true;
                   }
                 }
@@ -1391,7 +1570,7 @@ io.on('connection', (socket) => {
             }
           }
           delete disconnectTimers[timerKey];
-        }, DISCONNECT_GRACE_PERIOD);
+        }, LOBBY_DISCONNECT_GRACE_PERIOD);
       }
     }
   });
