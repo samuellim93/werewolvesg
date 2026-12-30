@@ -32,25 +32,85 @@ const ROLE_DESCRIPTIONS = {
   '审判官': '第二夜起可發動一次審判會議，召集兩名存活玩家討論並一致處決一名目標（無論是否一致皆消耗技能）。被審判官處決的獵人不能開槍。'
 };
 
-const LobbyPlayerSlot = React.memo(({ index, player, socketId, creatorId, onClick }) => {
+const LobbyPlayerSlot = React.memo(({ index, player, socketId, creatorId, canSelectVacant, onClick }) => {
+  const isMe = player && player.id === socketId;
+  const isHost = player && player.id === creatorId;
+  const isBot = Boolean(player?.isMock);
+  const isOffline = Boolean(player?.isOffline);
+  const isReady = Boolean(player?.ready);
+  const isVacantInteractive = !player && canSelectVacant;
+  const initial = player?.name ? player.name.trim().charAt(0).toUpperCase() : '?';
+
+  let statusText = '等待中';
+  let statusClass = 'waiting';
+  if (isOffline) {
+    statusText = '离线';
+    statusClass = 'offline';
+  } else if (isBot) {
+    statusText = 'BOT';
+    statusClass = 'bot';
+  } else if (isMe && isHost) {
+    statusText = isReady ? '你 · 房主 · 已准备' : '你 · 房主';
+    statusClass = isReady ? 'ready' : 'host';
+  } else if (isMe) {
+    statusText = isReady ? '你 · 已准备' : '你';
+    statusClass = isReady ? 'ready' : 'host';
+  } else if (isHost) {
+    statusText = isReady ? '房主 · 已准备' : '房主';
+    statusClass = isReady ? 'ready' : 'host';
+  } else if (isReady) {
+    statusText = '已准备';
+    statusClass = 'ready';
+  }
+
   return (
-    <div 
-      className={`player-slot ${player ? 'occupied' : ''} ${player?.ready ? 'ready' : ''}`}
-      onClick={onClick}
-      style={{ cursor: !player ? 'pointer' : 'default', opacity: player?.isOffline ? 0.4 : 1 }}
+    <div
+      className={`room-seat-card ${player ? 'occupied' : 'vacant'} ${!player && !canSelectVacant ? 'vacant-locked' : ''} ${isMe ? 'is-me' : ''} ${isReady ? 'is-ready' : ''} ${isOffline ? 'is-offline' : ''}`}
+      onClick={isVacantInteractive ? onClick : undefined}
+      role={isVacantInteractive ? 'button' : undefined}
+      tabIndex={isVacantInteractive ? 0 : undefined}
+      onKeyDown={isVacantInteractive ? (e) => { if (e.key === 'Enter' || e.key === ' ') onClick(); } : undefined}
     >
-      <div style={{ position: 'absolute', top: '5px', left: '8px', fontSize: '0.6rem', color: 'var(--text-dim)' }}>#${index + 1}</div>
+      <span className="room-seat-num">#{index + 1}</span>
+
+      {player && (
+        <span className="room-seat-corner-icon" aria-hidden="true">
+          {isHost ? (
+            <svg viewBox="0 0 20 20" fill="none" className="room-crown-icon">
+              <path d="M2.5 14.5L4 6.5L8 10L10 5L12 10L16 6.5L17.5 14.5H2.5Z" stroke="#FFB000" strokeWidth="1.5" strokeLinejoin="round" />
+              <path d="M3.5 16.5H16.5" stroke="#FFB000" strokeWidth="1.4" strokeLinecap="round" />
+            </svg>
+          ) : isBot ? (
+            <svg viewBox="0 0 20 20" fill="none" className="room-bot-icon">
+              <rect x="3.5" y="5.5" width="13" height="10" rx="2.5" stroke="currentColor" strokeWidth="1.4" />
+              <circle cx="7.8" cy="10.5" r="1.1" fill="currentColor" />
+              <circle cx="12.2" cy="10.5" r="1.1" fill="currentColor" />
+              <path d="M10 3V5.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+            </svg>
+          ) : isReady ? (
+            <span className="room-ready-dot" />
+          ) : null}
+        </span>
+      )}
+
       {player ? (
-        <>
-          <div style={{ fontWeight: 'bold', color: player?.isOffline ? 'var(--text-dim)' : '#fff' }}>
-            {player.name} {player?.isOffline && <span style={{ color: '#ff4444', fontSize: '0.75rem', fontWeight: 'normal' }}>[离线]</span>}
+        <div className="room-seat-content">
+          <div className={`room-seat-avatar ${isMe ? 'is-me' : ''} ${isReady ? 'is-ready' : ''}`}>
+            {initial}
           </div>
-          {player.id === creatorId && <div className="creator-marker">房主</div>}
-          {player.ready && <div className="ready-badge">READY</div>}
-          {player.id === socketId && <div style={{ color: 'var(--amber-glow)', fontSize: '0.6rem' }}>[你]</div>}
-        </>
+          <div className="room-seat-name" title={player.name}>
+            {player.name}
+          </div>
+          <div className={`room-seat-status ${statusClass}`}>
+            {statusText}
+          </div>
+        </div>
       ) : (
-        <div style={{ color: 'rgba(255,255,255,0.05)', fontSize: '0.8rem' }}>点击占位...</div>
+        <div className="room-seat-content room-seat-vacant-content">
+          <span className="room-vacant-plus">{canSelectVacant ? '+' : '—'}</span>
+          <span className="room-vacant-title">空席</span>
+          <span className="room-vacant-sub">{canSelectVacant ? '点击入座' : '已锁定'}</span>
+        </div>
       )}
     </div>
   );
@@ -181,15 +241,16 @@ function Room({ room, socket, onLeave, onToggleReady, onStart, onOpenVotes }) {
     setShowConfig(false);
   }, [socket, room.id, sequence, sheriffEnabled]);
 
-  const handleSelectSpot = useCallback((index) => {
-    if (room.slots[index]) return;
-    socket.emit('select_spot', { roomId: room.id, spotIndex: index });
-  }, [socket, room.id, room.slots]);
-
   const myPlayer = useMemo(() => room.players.find(p => p.id === socket.id), [room.players, socket.id]);
+  const occupiedCount = useMemo(() => room.slots.filter(Boolean).length, [room.slots]);
+
+  const handleSelectSpot = useCallback((index) => {
+    if (room.slots[index] || myPlayer?.ready) return;
+    socket.emit('select_spot', { roomId: room.id, spotIndex: index });
+  }, [socket, room.id, room.slots, myPlayer?.ready]);
 
   return (
-    <div className="card card-wide dashboard">
+    <div className="card card-wide dashboard room-card">
       {showConfig && (
         <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.9)', zIndex: 1000, display: 'flex', justifyContent: 'center', alignItems: 'center', borderRadius: '20px', padding: '15px' }}>
           <div className="card" style={{ width: '100%', maxWidth: '400px', border: '1px solid var(--amber-glow)' }}>
@@ -239,86 +300,102 @@ function Room({ room, socket, onLeave, onToggleReady, onStart, onOpenVotes }) {
         </div>
       )}
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '30px' }} className="dashboard-header">
-        <div style={{ textAlign: 'left' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-             <h1>备战间 #{room.id}</h1>
-             {isCreator && (
-               <button 
-                 onClick={() => setShowConfig(true)}
-                 style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: '1.2rem', padding: '5px', color: 'var(--text-dim)' }}
-                 title="配置房间"
-               >
-                 ⚙️
-               </button>
-             )}
+      {/* Top Room Header */}
+      <div className="room-header">
+        <div className="room-header-left">
+          <div className="room-title-row">
+            <h1 className="room-title">{modeTitle}</h1>
+            <span className="room-id-pill">#{room.id}</span>
+            {isCreator && (
+              <button
+                type="button"
+                className="room-icon-btn"
+                onClick={() => setShowConfig(true)}
+                title="配置房间"
+                aria-label="配置房间"
+              >
+                ⚙️
+              </button>
+            )}
           </div>
-          <p style={{ color: 'var(--text-dim)' }}>
-            模式：{
-              room.mode === '預女獵' ? '預女獵 · 標準 9 人場' : 
-              room.mode === '狼王攝夢人' ? '狼王 & 攝夢人 · 12 人場' : 
-              room.mode === '機械狼通女獵守' ? '機械狼 vs 通女獵守 · 12 人場' : 
-              room.mode === '尋香識命' ? '尋香識命 · 12 人場' : 
-              room.mode === '混沌审判' ? '混沌之魔 vs 审判官 · 12 人場' : 
-              room.mode === 'CUSTOM' ? '自定義配置模式' : 
-              '預女獵白 · 標準 12 人場'
-            }
-          </p>
         </div>
-        <div style={{ display: 'flex', gap: '10px' }}>
-          <button className="btn btn-secondary" style={{ width: 'auto', padding: '10px 20px', borderColor: 'var(--text-dim)' }} onClick={onOpenVotes}>Vote</button>
-          <button className="btn btn-secondary" style={{ width: 'auto', padding: '10px 20px', borderColor: 'var(--text-dim)' }} onClick={onLeave}>退出房间</button>
+        <div className="room-header-right">
+          <span className="room-lobby-badge">备战中</span>
+          <button type="button" className="btn btn-secondary room-top-btn" onClick={onOpenVotes}>Vote</button>
+          <button type="button" className="btn btn-secondary room-top-btn" onClick={onLeave}>退出房间</button>
         </div>
       </div>
 
-      <div className="player-grid">
+      {/* Seat Occupancy Status Strip */}
+      <div className="room-status-strip">
+        <span>{occupiedCount} / {room.maxPlayers} 座位已入座</span>
+        <span className={canStart ? 'room-status-ready' : ''}>
+          {canStart ? '全员已准备' : '等待玩家中'}
+        </span>
+      </div>
+
+      {/* 3-Column Seat Grid */}
+      <div className="room-seat-grid">
         {room.slots.map((player, index) => (
-          <LobbyPlayerSlot 
+          <LobbyPlayerSlot
             key={index}
             index={index}
             player={player}
             socketId={socket.id}
             creatorId={room.creator}
+            canSelectVacant={!myPlayer?.ready}
             onClick={() => handleSelectSpot(index)}
           />
         ))}
       </div>
 
-      <div style={{ display: 'flex', gap: '20px', marginTop: '30px', justifyContent: 'center' }} className="dashboard-header">
-        <button 
-          className={`btn btn-fit ${myPlayer?.ready ? 'btn-secondary' : 'btn-primary'}`}
-          onClick={onToggleReady}
-        >
-          {myPlayer?.ready ? '取消准备' : '准备就绪'}
-        </button>
-        
-        {isCreator && (
-          <div style={{ display: 'flex', gap: '10px', flex: 1, maxWidth: '500px' }}>
-            <button 
-              className="btn btn-primary" 
-              style={{ background: 'var(--amber-glow)', color: 'black', opacity: canStart ? 1 : 0.5 }}
-              onClick={() => onStart('normal')}
-              disabled={!canStart}
-            >
-              🚀 开始游戏 ({readyCount}/{room.players.length})
-            </button>
-            <button 
-              className="btn btn-secondary" 
-              style={{ borderColor: 'var(--amber-glow)' }}
-              onClick={() => onStart('simulate')}
-            >
-              🤖 快速模拟
-            </button>
-          </div>
-        )}
-      </div>
+      {/* Bottom Action Footer */}
+      <div className="room-footer">
+        <div className="room-footer-meta">
+          <span>{myPlayer?.ready ? '已准备，取消准备后可更换座位' : '点击空席可加入或更换座位'}</span>
+          <span className="room-joined-pill">{room.players.length} 人已加入</span>
+        </div>
 
-      <button 
-        style={{ marginTop: '20px', background: 'none', border: 'none', color: 'var(--text-dim)', textDecoration: 'underline', cursor: 'pointer', fontSize: '0.9rem' }}
-        onClick={() => setShowGuide(true)}
-      >
-        查看游戏规则
-      </button>
+        <div className="room-actions">
+          <button
+            type="button"
+            className={`btn room-ready-cta ${myPlayer?.ready ? 'btn-secondary' : 'btn-primary'}`}
+            onClick={onToggleReady}
+          >
+            {myPlayer?.ready ? '取消准备' : '准备就绪'}
+          </button>
+
+          {isCreator && (
+            <div className="room-host-actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ marginTop: 0 }}
+                onClick={() => onStart('normal')}
+                disabled={!canStart}
+              >
+                🚀 开始游戏 ({readyCount}/{room.players.length})
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ marginTop: 0 }}
+                onClick={() => onStart('simulate')}
+              >
+                🤖 快速模拟
+              </button>
+            </div>
+          )}
+        </div>
+
+        <button
+          type="button"
+          className="room-rules-link"
+          onClick={() => setShowGuide(true)}
+        >
+          查看游戏规则
+        </button>
+      </div>
 
       {showGuide && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', zIndex: 1000, display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '20px' }}>

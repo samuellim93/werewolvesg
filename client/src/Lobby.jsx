@@ -178,22 +178,26 @@ function Lobby({ user, onLogout, onCreateRoom, onJoinRoom, onOpenVotes }) {
           <div className="lobby-tab-body">
             {lobbyActionTab === 'join' ? (
               <div className="lobby-join-row">
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  maxLength={4}
-                  placeholder="E.g. 9999"
-                  value={searchId}
-                  onChange={(e) => setSearchId(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && searchId.length === 4) onJoinRoom(searchId);
-                  }}
-                  style={{ textAlign: 'center', fontSize: '1.2rem', letterSpacing: '2px', flex: 1, minWidth: '140px' }}
-                />
+                <div className="login-input-wrap" style={{ flex: 1, minWidth: '140px' }}>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    maxLength={4}
+                    placeholder="E.g. 9999"
+                    value={searchId}
+                    onChange={(e) => setSearchId(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && searchId.length === 4) onJoinRoom(searchId);
+                    }}
+                    style={{ textAlign: 'center', fontSize: '1.15rem', letterSpacing: '2px' }}
+                  />
+                  <span className="login-bracket login-bracket-tl" aria-hidden="true" />
+                  <span className="login-bracket login-bracket-br" aria-hidden="true" />
+                </div>
                 <button
                   className="btn btn-secondary btn-fit"
-                  style={{ margin: 0, opacity: searchId.length === 4 ? 1 : 0.5 }}
+                  style={{ margin: 0 }}
                   disabled={searchId.length !== 4}
                   onClick={() => { if (searchId.length === 4) onJoinRoom(searchId); }}
                 >

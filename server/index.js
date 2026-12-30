@@ -352,7 +352,7 @@ io.on('connection', (socket) => {
     const room = rooms[roomId];
     if (!room || room.status !== 'LOBBY' || room.slots[spotIndex]) return;
     const player = room.players.find(p => p.id === socket.id);
-    if (!player) return;
+    if (!player || player.ready) return;
     if (player.spot !== null) room.slots[player.spot] = null;
     player.spot = spotIndex;
     room.slots[spotIndex] = player;
@@ -397,6 +397,7 @@ io.on('connection', (socket) => {
       room.status = 'LOBBY';
       room.phase = null;
       room.revealRemaining = null;
+      room.speakingOrder = null;
       room.currentSequenceId = 0;
       room.isSimulation = false;
       room.swappedIds = [];
@@ -541,6 +542,7 @@ io.on('connection', (socket) => {
     room.round = (room.round || 0) + 1;
     room.currentSequenceId = 1;
     room.phase = 'NIGHT_DUSK';
+    room.speakingOrder = null;
     room.currentNightActions = [];
     if (!room.nightHistory) room.nightHistory = [];
     if (!room.auditNightHistory) room.auditNightHistory = [];
@@ -959,6 +961,7 @@ io.on('connection', (socket) => {
     });
 
     room.nightResults = results;
+    room.speakingOrder = null;
     console.log(`[Transition] Room: ${roomId} - Switching to DAY. Results:`, results);
     
     if (room.sheriffEnabled) {
@@ -988,6 +991,83 @@ io.on('connection', (socket) => {
     if (!player || (!player.isCreator && !(room.isSimulation && socket.id === room.creator))) return;
 
     room.phase = 'VOTING';
+    io.to(roomId).emit('room_update', room);
+  });
+
+  // --- RANDOM DICE: Speaking Order (Only 1 roll per day) ---
+  socket.on('roll_speaking_order', (roomId) => {
+    const room = rooms[roomId];
+    if (!room || room.status !== 'DAY' || (room.phase !== 'RESULTS' && room.phase !== 'VOTING')) return;
+    if (room.speakingOrder) return; // Strictly 1 roll per day
+
+    const player = room.players.find(p => p.id === socket.id);
+    if (!player || (!player.isCreator && !(room.isSimulation && socket.id === room.creator))) return;
+
+    const totalSeats = room.slots.length;
+    const aliveSeats = [];
+    room.slots.forEach((p, idx) => {
+      if (p && (p.gameRole?.isAlive || p.gameRole?.isIdiotRevealed)) {
+        aliveSeats.push(idx + 1);
+      }
+    });
+    if (aliveSeats.length === 0) return;
+
+    const aliveSet = new Set(aliveSeats);
+    const deadLastNightSeats = (room.nightResults || [])
+      .map(r => room.slots.findIndex(s => s && (s.id === r.id || s.name === r.name)) + 1)
+      .filter(seat => seat > 0);
+
+    const direction = crypto.randomInt(0, 2) === 0 ? 'asc' : 'desc';
+    const step = direction === 'asc' ? 1 : -1;
+
+    let caseType = 'peace';
+    let anchorSeat = null;
+    let includeAnchor = true;
+
+    if (deadLastNightSeats.length === 0) {
+      // 平安夜: random starting seat among alive players + random direction (rolled seat speaks 1st)
+      caseType = 'peace';
+      anchorSeat = aliveSeats[crypto.randomInt(0, aliveSeats.length)];
+      includeAnchor = true;
+    } else if (deadLastNightSeats.length === 1) {
+      // 单死: anchored on the 1 killed seat, only roll direction (adjacent alive seat speaks 1st)
+      caseType = 'single_death';
+      anchorSeat = deadLastNightSeats[0];
+      includeAnchor = false;
+    } else {
+      // 双死 / 多死: random starting seat among alive seats only (excluding eliminated) + random direction
+      caseType = 'multi_death';
+      anchorSeat = aliveSeats[crypto.randomInt(0, aliveSeats.length)];
+      includeAnchor = true;
+    }
+
+    const order = [];
+    if (includeAnchor && aliveSet.has(anchorSeat)) {
+      order.push(anchorSeat);
+    }
+    let current = anchorSeat;
+    for (let i = 1; i < totalSeats; i++) {
+      current = ((current - 1 + step + totalSeats) % totalSeats) + 1;
+      if (aliveSet.has(current)) {
+        order.push(current);
+      }
+    }
+
+    const startSeat = order[0];
+    const startPlayer = room.slots[startSeat - 1];
+
+    room.speakingOrder = {
+      caseType,
+      deadSeats: deadLastNightSeats,
+      anchorSeat,
+      startSeat,
+      startPlayerName: startPlayer ? startPlayer.name : `座号 ${startSeat}`,
+      direction,
+      order,
+      round: room.round || 1
+    };
+
+    console.log(`[Speaking Order] Room ${roomId}: case=${caseType}, start=#${startSeat}, dir=${direction}, order=${order.join('->')}`);
     io.to(roomId).emit('room_update', room);
   });
 

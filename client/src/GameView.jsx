@@ -3,32 +3,79 @@ import useNarrator from './useNarrator';
 
 const WOLF_GROUP_ROLES = ['狼人', '狼王', '狼美人', '白狼王', '惡靈騎士', '夢魘', '血月使徒', '覺醒狼王', '覺醒隱狼', '尋香魅影', '混沌之魔'];
 
-const PlayerSlot = React.memo(({ index, player, socketId, hasGodMode, isVictim, isWolf, onClick }) => {
+const PlayerSlot = React.memo(({ index, player, socketId, creatorId, hasGodMode, isVictim, isWolf, onClick }) => {
+  const isMe = player && player.id === socketId;
+  const isHost = player && player.id === creatorId;
+  const isBot = Boolean(player?.isMock);
+  const isDead = player?.gameRole?.isAlive === false && !player?.gameRole?.isIdiotRevealed;
+  const isOffline = Boolean(player?.isOffline);
+  const initial = player?.name ? player.name.trim().charAt(0).toUpperCase() : '?';
+
+  let statusText = isMe ? '你' : (isBot ? 'BOT' : '存活');
+  let statusClass = isMe ? 'host' : 'waiting';
+  if (isDead) {
+    statusText = '已出局';
+    statusClass = 'offline';
+  } else if (isOffline) {
+    statusText = '离线';
+    statusClass = 'offline';
+  } else if (player?.gameRole?.isIdiotRevealed) {
+    statusText = '翻牌白痴';
+    statusClass = 'ready';
+  }
+
   return (
-    <div 
-      className={`player-slot occupied ${player?.gameRole?.isAlive === false ? 'dead' : ''} ${player?.gameRole?.isIdiotRevealed ? 'ready' : ''} ${isVictim ? 'victim-pulse' : ''}`} 
+    <div
+      className={`room-seat-card ${player ? 'occupied' : 'vacant vacant-locked'} ${isMe ? 'is-me' : ''} ${player?.gameRole?.isIdiotRevealed ? 'is-ready' : ''} ${isDead ? 'dead is-offline' : ''} ${isOffline ? 'is-offline' : ''} ${isVictim ? 'victim-pulse' : ''}`}
       onClick={onClick}
-      style={{ 
-        opacity: (!player || player?.gameRole?.isAlive === false) && !player?.gameRole?.isIdiotRevealed ? 0.3 : (player?.isOffline ? 0.4 : 1), 
-        border: isVictim ? '2px solid #ff4444' : (isWolf ? '1px solid #ff4444' : ''),
+      style={{
+        opacity: (!player || isDead) ? 0.35 : (isOffline ? 0.48 : 1),
+        border: isVictim ? '2px solid #ff4444' : (isWolf ? '1px solid #ff4444' : undefined),
         cursor: onClick ? 'pointer' : 'default'
       }}
     >
-      <div style={{ position: 'absolute', top: '5px', left: '8px', fontSize: '0.6rem', color: 'var(--text-dim)' }}>#{index + 1}</div>
+      <span className="room-seat-num">#{index + 1}</span>
+
+      {player && (
+        <span className="room-seat-corner-icon" aria-hidden="true">
+          {isHost ? (
+            <svg viewBox="0 0 20 20" fill="none" className="room-crown-icon">
+              <path d="M2.5 14.5L4 6.5L8 10L10 5L12 10L16 6.5L17.5 14.5H2.5Z" stroke="#FFB000" strokeWidth="1.5" strokeLinejoin="round" />
+              <path d="M3.5 16.5H16.5" stroke="#FFB000" strokeWidth="1.4" strokeLinecap="round" />
+            </svg>
+          ) : isBot ? (
+            <svg viewBox="0 0 20 20" fill="none" className="room-bot-icon">
+              <rect x="3.5" y="5.5" width="13" height="10" rx="2.5" stroke="currentColor" strokeWidth="1.4" />
+              <circle cx="7.8" cy="10.5" r="1.1" fill="currentColor" />
+              <circle cx="12.2" cy="10.5" r="1.1" fill="currentColor" />
+              <path d="M10 3V5.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+            </svg>
+          ) : null}
+        </span>
+      )}
+
       {player ? (
-        <>
-          <div style={{ fontWeight: 'bold', fontSize: '1rem', color: player?.isOffline ? 'var(--text-dim)' : '#fff' }}>
-            {player.name} {player?.isOffline && <span style={{ color: '#ff4444', fontSize: '0.75rem', fontWeight: 'normal' }}>[离线]</span>}
+        <div className="room-seat-content">
+          <div className={`room-seat-avatar ${isMe ? 'is-me' : ''} ${isDead ? 'is-dead' : ''}`}>
+            {initial}
           </div>
-          {player.id === socketId && <div style={{ color: 'var(--amber-glow)', fontSize: '0.6rem' }}>[你]</div>}
-          {hasGodMode && player.gameRole && (
-            <div style={{ marginTop: '5px', background: 'rgba(255, 191, 0, 0.15)', padding: '2px 8px', borderRadius: '5px', border: '1px solid var(--amber-dim)', color: 'var(--amber-glow)', fontSize: '0.8rem', fontWeight: '600' }}>
+          <div className="room-seat-name" title={player.name}>
+            {player.name}
+          </div>
+          {hasGodMode && player.gameRole ? (
+            <div className="game-role-pill">
               {player.gameRole.name}
             </div>
+          ) : (
+            <div className={`room-seat-status ${statusClass}`}>
+              {statusText}
+            </div>
           )}
-        </>
+        </div>
       ) : (
-        <div style={{ color: 'rgba(255,255,255,0.05)', fontSize: '0.7rem' }}>空席</div>
+        <div className="room-seat-content room-seat-vacant-content">
+          <span className="room-vacant-title">空席</span>
+        </div>
       )}
     </div>
   );
@@ -92,6 +139,7 @@ function GameView({ room, socket, role, onLeave, onOpenVotes }) {
   const [nightHistory, setNightHistory] = useState([]);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [showAuditLog, setShowAuditLog] = useState(false);
+  const [isRollingDice, setIsRollingDice] = useState(false);
 
   useEffect(() => {
     setSelectedMagicianTargets([]);
@@ -356,6 +404,15 @@ function GameView({ room, socket, role, onLeave, onOpenVotes }) {
   const handleHunterShoot = useCallback((targetId, shooterId) => {
     socket.emit('hunter_shoot', { roomId: room.id, targetId, shooterId });
   }, [socket, room.id]);
+
+  const handleRollSpeakingOrder = useCallback(() => {
+    if (isRollingDice || room.speakingOrder) return;
+    setIsRollingDice(true);
+    setTimeout(() => {
+      socket.emit('roll_speaking_order', room.id);
+      setIsRollingDice(false);
+    }, 450);
+  }, [isRollingDice, room.speakingOrder, room.id, socket]);
 
   const handleEndGame = useCallback(() => {
     stopSpeech();
@@ -1050,6 +1107,59 @@ function GameView({ room, socket, role, onLeave, onOpenVotes }) {
           </div>
         );
       };
+      const renderSpeakingOrderSection = () => {
+        const so = room.speakingOrder;
+        if (so) {
+          const caseLabel =
+            so.caseType === 'peace'
+              ? '平安夜 · 隨機座位與方向'
+              : so.caseType === 'single_death'
+                ? `單死（#${so.deadSeats[0]} 出局）· 隨機方向`
+                : `多死（#${so.deadSeats.join('、#')} 出局）· 已排除出局座位`;
+
+          const dirLabel = so.direction === 'asc' ? '順號遞增 (→)' : '逆號遞減 (←)';
+          const flowText = so.order.map(seat => `#${seat}`).join(' → ');
+
+          return (
+            <div className="dice-result-card">
+              <div className="dice-result-header">
+                <span className="dice-case-pill">{caseLabel}</span>
+                <span className="dice-dir-pill">{dirLabel}</span>
+              </div>
+              <div className="dice-start-highlight">
+                🎲 從 <strong>#{so.startSeat} 號</strong> ({so.startPlayerName}) 開始發言
+              </div>
+              <div className="dice-flow-preview">
+                <span className="dice-flow-label">發言順序：</span>
+                <span className="dice-flow-seq">{flowText}</span>
+              </div>
+            </div>
+          );
+        }
+
+        if (isCreator) {
+          return (
+            <div className="dice-action-wrap">
+              <button
+                type="button"
+                className="btn btn-secondary dice-roll-btn"
+                onClick={handleRollSpeakingOrder}
+                disabled={isRollingDice}
+              >
+                <span className={isRollingDice ? 'dice-spin' : ''}>🎲</span>
+                <span>{isRollingDice ? '抽籤中...' : '隨機抽籤決定發言順序（限抽一次）'}</span>
+              </button>
+            </div>
+          );
+        }
+
+        return (
+          <p style={{ fontSize: '0.82rem', color: 'var(--text-dim)', margin: '10px 0' }}>
+            等待房主抽籤決定發言順序...
+          </p>
+        );
+      };
+
       if (room.phase === 'SHERIFF') {
         return (
           <div>
@@ -1094,10 +1204,11 @@ function GameView({ room, socket, role, onLeave, onOpenVotes }) {
               )}
             </div>
             {renderReactiveGunshot()}
+            {renderSpeakingOrderSection()}
             {isCreator && (
               <button 
                 className="btn btn-primary btn-action" 
-                style={{ width: 'auto', padding: '10px 40px', marginTop: '10px' }} 
+                style={{ width: 'auto', padding: '10px 40px', marginTop: '12px', marginLeft: 'auto', marginRight: 'auto' }} 
                 onClick={() => socket.emit('proceed_to_voting', room.id)}
               >
                 進入白天討論/投票階段 (Proceed to Voting)
@@ -1126,10 +1237,11 @@ function GameView({ room, socket, role, onLeave, onOpenVotes }) {
           <div>
             <p style={{ color: 'var(--amber-glow)', margin: '15px 0' }}>💬 白天討論與投票中... 請點擊玩家頭像查看詳情或投票。</p>
             {renderReactiveGunshot()}
+            {renderSpeakingOrderSection()}
             {isCreator && (
               <button 
                 className="btn btn-primary btn-action" 
-                style={{ width: 'auto', padding: '10px 40px' }} 
+                style={{ width: 'auto', padding: '10px 40px', marginTop: '12px', marginLeft: 'auto', marginRight: 'auto' }} 
                 onClick={handleEnterNight}
               >
                 進入天黑 (Enter Night)
@@ -1145,13 +1257,14 @@ function GameView({ room, socket, role, onLeave, onOpenVotes }) {
   };
 
 
+  const aliveCount = useMemo(
+    () => room.slots.filter(p => p && (p.gameRole?.isAlive || p.gameRole?.isIdiotRevealed)).length,
+    [room.slots]
+  );
+  const occupiedCount = useMemo(() => room.slots.filter(Boolean).length, [room.slots]);
+
   return (
-    <div className="card card-wide dashboard" style={{ position: 'relative' }}>
-      {isSimulation && (
-        <div style={{ position: 'absolute', top: 0, left: '50%', transform: 'translateX(-50%)', background: 'var(--amber-glow)', color: 'black', padding: '2px 15px', borderRadius: '0 0 10px 10px', fontSize: '0.6rem', fontWeight: 'bold', zIndex: 100 }}>
-          SIM / GOD MODE
-        </div>
-      )}
+    <div className="card card-wide dashboard room-card" style={{ position: 'relative' }}>
 
       {/* 🔮 Reveal Role Popup */}
       {showRole && role && (
@@ -1208,43 +1321,50 @@ function GameView({ room, socket, role, onLeave, onOpenVotes }) {
         </div>
       )}
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px' }} className="dashboard-header">
-        <div style={{ textAlign: 'left' }}>
-          <h2><span className="glow-text">{
-             room.phase === 'ROLE_REVEAL' ? '身份确认' :
-             room.phase === 'NIGHT_DUSK' ? '入夜' :
-             room.phase === 'NIGHT_WEREWOLVES' ? '狼人行动' : 
-             room.phase === 'NIGHT_CHAOS_DEMON' ? '混沌之魔行动' :
-             room.phase === 'NIGHT_SPIRIT_DEER' ? '灵鹿行动' :
-             room.phase === 'NIGHT_JUDGE' ? '审判官行动' :
-             room.phase === 'NIGHT_WITCH' ? '女巫行动' : 
-             room.phase === 'NIGHT_SEER' ? '预言家行动' : 
-             room.phase === 'NIGHT_HUNTER' ? '猎人行动' :
-             room.phase === 'NIGHT_WOLF_KING' ? '狼王行动' :
-             room.phase === 'SHERIFF' ? '警长竞选' :
-             room.phase === 'RESULTS' ? '昨晚出局情况' :
-             room.phase === 'VOTING' ? '投票阶段' :
-             (room.phase || room.status)
-          }</span></h2>
-          <p style={{ color: 'var(--text-dim)', fontSize: '0.8rem' }}>房号 {room.id}</p>
+      <div className="room-header">
+        <div className="room-header-left">
+          <div className="room-title-row">
+            <h2 className="room-title" style={{ margin: 0 }}><span className="glow-text">{
+               room.phase === 'ROLE_REVEAL' ? '身份确认' :
+               room.phase === 'NIGHT_DUSK' ? '入夜' :
+               room.phase === 'NIGHT_WEREWOLVES' ? '狼人行动' : 
+               room.phase === 'NIGHT_CHAOS_DEMON' ? '混沌之魔行动' :
+               room.phase === 'NIGHT_SPIRIT_DEER' ? '灵鹿行动' :
+               room.phase === 'NIGHT_JUDGE' ? '审判官行动' :
+               room.phase === 'NIGHT_WITCH' ? '女巫行动' : 
+               room.phase === 'NIGHT_SEER' ? '预言家行动' : 
+               room.phase === 'NIGHT_HUNTER' ? '猎人行动' :
+               room.phase === 'NIGHT_WOLF_KING' ? '狼王行动' :
+               room.phase === 'SHERIFF' ? '警长竞选' :
+               room.phase === 'RESULTS' ? '昨晚出局情况' :
+               room.phase === 'VOTING' ? '投票阶段' :
+               (room.phase || room.status)
+            }</span></h2>
+            <span className="room-id-pill">#{room.id}</span>
+            {isSimulation && <span className="game-sim-pill">SIM / GOD</span>}
+          </div>
         </div>
-        <div style={{ display: 'flex', gap: '15px', alignItems: 'center' }}>
+        <div className="room-header-right">
           {isCreator && (
-            <button 
-              className="btn btn-secondary" 
-              style={{ width: 'auto', padding: '8px 12px', fontSize: '0.8rem', borderColor: 'var(--amber-dim)', color: 'var(--amber-glow)', margin: 0 }}
+            <button
+              className="btn btn-secondary room-top-btn"
               onClick={fetchNightHistory}
             >
               夜间记录
             </button>
           )}
-          <button className="btn btn-secondary" style={{ width: 'auto', padding: '8px 12px', fontSize: '0.8rem', borderColor: 'var(--text-dim)', margin: 0 }} onClick={onOpenVotes}>Vote</button>
-          {isSimulation && isCreator && <button className="btn btn-primary" style={{ width: 'auto', background: '#ff4444', border: 'none', padding: '8px 12px', margin: 0 }} onClick={handleEndGame}>🛑 结束</button>}
-          <span className="reveal-link" style={{ fontSize: '0.9rem' }} onClick={() => setShowRole(true)}>Reveal</span>
+          <button className="btn btn-secondary room-top-btn" onClick={onOpenVotes}>Vote</button>
+          {isSimulation && isCreator && <button className="btn btn-primary btn-danger room-top-btn" style={{ background: '#ff4444', border: 'none', color: '#fff' }} onClick={handleEndGame}>🛑 结束</button>}
+          <span className="reveal-link" style={{ fontSize: '0.88rem', padding: '4px 6px' }} onClick={() => setShowRole(true)}>Reveal</span>
         </div>
       </div>
 
-      <div className="player-grid">
+      <div className="room-status-strip">
+        <span>{aliveCount} / {occupiedCount} 玩家存活</span>
+        <span>{room.status === 'NIGHT' ? `第 ${room.round || 1} 夜` : (room.status === 'DAY' ? `第 ${room.round || 1} 天` : '准备入夜')}</span>
+      </div>
+
+      <div className="room-seat-grid">
         {room.slots.map((p, index) => {
           const isVictim = room.nightActions?.killed === p?.id && room.phase === 'NIGHT_WITCH' && (role?.name === '女巫' || hasGodMode);
           const isWolf = false;
@@ -1254,6 +1374,7 @@ function GameView({ room, socket, role, onLeave, onOpenVotes }) {
               index={index}
               player={p}
               socketId={socket.id}
+              creatorId={room.creator}
               hasGodMode={hasGodMode}
               isVictim={isVictim}
               isWolf={isWolf}
@@ -1262,7 +1383,7 @@ function GameView({ room, socket, role, onLeave, onOpenVotes }) {
         })}
       </div>
 
-      <div style={{ marginTop: '15px', background: 'rgba(255, 191, 0, 0.05)', padding: '15px', borderRadius: '15px', minHeight: '100px' }}>
+      <div className="game-action-panel">
         {renderActions()}
       </div>
 
